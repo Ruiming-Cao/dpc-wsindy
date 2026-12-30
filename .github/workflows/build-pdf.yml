@@ -1,0 +1,53 @@
+name: Build preprint PDF
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "manuscript/**"
+      - ".github/workflows/build-pdf.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-pdf
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile LaTeX (main + supplementary)
+        uses: xu-cheng/latex-action@v3
+        with:
+          working_directory: manuscript
+          root_file: |
+            main.tex
+            supplementary.tex
+
+      - name: Upload PDFs and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: preprint-pdf
+          path: |
+            manuscript/main.pdf
+            manuscript/supplementary.pdf
+            manuscript/*.log
+          if-no-files-found: warn
+
+      - name: Publish rolling preprint release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete preprint-latest --yes --cleanup-tag || true
+          gh release create preprint-latest manuscript/main.pdf manuscript/supplementary.pdf \
+            --title "Preprint PDF (latest build)" \
+            --notes "Automatically compiled from commit ${GITHUB_SHA} by GitHub Actions (TeX Live via xu-cheng/latex-action)." \
+            --target "${GITHUB_SHA}" \
+            --latest

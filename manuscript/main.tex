@@ -1,0 +1,599 @@
+\documentclass[pdflatex]{preprint}
+
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{url}
+\hypersetup{pdftitle={Debiased Passivity-Constrained Multi-Scale Weak-Form Sparse Identification of Nonlinear Oscillators},pdfauthor={Research draft}}
+
+\raggedbottom
+
+\begin{document}
+
+\title[Debiased Passivity-Constrained Weak-Form SINDy for Nonlinear Oscillators]{Debiased Passivity-Constrained Multi-Scale Weak-Form Sparse Identification of Nonlinear Oscillators: Preserving Bifurcations, Detached Isolas, and Strange Attractors under Heavy Noise}
+
+\author{Research draft}
+
+\abstract{Sparse identification of nonlinear dynamics (SINDy), weak-form SINDy (WSINDy), and ensemble-SINDy (E-WSINDy) offer interpretable governing-equation discovery from time-series data. Under low-SNR measurement noise (10\%--40\% relative RMS) characteristic of optical or vision-based vibration sensing, however, existing weak-form estimators suffer two fundamental failures: a persistent errors-in-variables (EIV) bias induced by evaluating nonlinear polynomials on noisy states, which neither long records nor bootstrap bagging removes, and loss of global dissipativity causing rollout blow-up or destroyed bifurcation topology. This paper proposes Debiased Passivity-Constrained Multi-Scale Weak-Form SINDy (DPC-WSINDy). First, a Li\'enard antiderivative weak form identifies nonlinear stiffness and state-dependent damping strictly from displacement-only signals. Second, scaled probabilists' Hermite polynomials driven by a blind second-difference median absolute deviation estimator (with AR(1)-calibrated and Appell cumulant extensions) remove additive polynomial bias while strictly reducing variance relative to raw monomials, paired with variance-additive relative-displacement debiasing, an interleaved odd--even cross-Gram instrumental-variable operator for collinear cubic couplings, and blind debiased channel standardization. Third, passivity and coercivity constraints embedded within sequential thresholded quadratic programming (PC-STQP) promote bounded autonomous and forced rollouts. Across four benchmarks and RTX~3050 FP64 CUDA diagnostics (including a 10,000-point 2D Lyapunov stability atlas), DPC-WSINDy cuts 30\%--40\% noise error by 5--9$\times$ versus WSINDy and 2.5--2.9$\times$ versus E-WSINDy, recovers a 2-DOF nonlinear energy sink detached isola basin with 90.71\% accuracy at 25\% noise, reproduces chaotic double-scroll attractors and bifurcations, and achieves 100.0\% large-shock boundedness on a non-polynomial quasi-zero-stiffness isolator.}
+
+\keywords{Weak-form sparse identification, Errors-in-variables debiasing, Nonlinear energy sink, Detached resonance curve, Memristive chaos, Passivity-constrained regression}
+
+\maketitle
+
+\section{Introduction}\label{sec:intro}
+
+Extracting compact, physically interpretable governing equations directly from noisy time-series observations has emerged as a cornerstone of modern nonlinear dynamics, structural health monitoring, and metamaterial engineering \cite{Brunton2016discovering,Raissi2018physics,Schulze2026order}. Within the broader landscape of physics-informed machine learning---spanning fractional physics-informed neural networks \cite{Zhang2025spectral,Shi2025data}, complex-symmetric dynamic-weighted PINNs for wave parameter identification \cite{Su2026pinn}, transfer-learning DeepONets for digital twins \cite{Cong2025transfer}, latent-space stability diagnostics \cite{Ozalp2025stability}, neural control frameworks \cite{Bottcher2026control}, and spectral submanifold (SSM) model reduction \cite{Haller2016normal,Cenedese2022data,Morsy2025data,Szaksz2025spectral}---sparse regression techniques stand out for recovering explicit symbolic differential equations suitable for classical analytical continuation and bifurcation analysis.
+
+The Sparse Identification of Nonlinear Dynamics (SINDy) framework \cite{Brunton2016discovering}, alongside coordinate-discovery autoencoders \cite{Champion2019data}, ensemble regression (E-SINDy) \cite{Fasel2022ensemble}, hybrid-system sparse regression \cite{Novelli2025identification}, and physics-informed SINDy \cite{Price2026physics}, casts system discovery as a linear-in-parameters sparse selection problem over a candidate function library. Because pointwise numerical differentiation amplifies high-frequency measurement noise severely, integral \cite{Schaeffer2017sparse} and Galerkin weak-form extensions (WSINDy) \cite{Messenger2021weakb,Messenger2021weak} transfer derivatives onto smooth, compactly supported test functions via integration by parts. While WSINDy achieves remarkable robustness at low-to-moderate noise levels, two critical nonlinear-dynamical vulnerabilities remain largely unresolved when relative noise reaches 10\%--40\% (as encountered in coarse high-speed vision/DIC displacement tracking, micro-vibration proxies, and unshielded low-SNR circuit measurements):
+
+\begin{enumerate}
+  \item \textbf{Persistent errors-in-variables (EIV) bias.} Although linear integration by parts averages out zero-mean noise in the linear term $\langle \phi, \tilde{x}\rangle$, evaluating \emph{nonlinear} candidate basis functions on noisy measurements $\tilde{x}(t)=x(t)+\nu(t)$ introduces a non-vanishing systematic bias. For instance, a cubic restoring force yields $\mathbb{E}[\tilde{x}^3]=x^3+3\sigma^2 x$, regardless of sampling duration, test-function support, or bootstrap ensembling. In engineering oscillators, this spurious linear shift corrupts negative linear stiffness in bistable wells, destroys the essentially nonlinear character of cubic nonlinear energy sinks (NES), and alters the negative conductance slope governing chaotic transitions.
+  \item \textbf{Quadratic attenuation and loss of global dissipativity.} Even after correcting additive mean bias in individual regressor columns, strong multicollinearity within the weak-form regressor columns (e.g., $\mathrm{corr}(\mathbf{\Phi}\mathbf{w}, \mathbf{\Phi}\mathbf{w}^3) = 0.975$ in narrow-band NES strokes) triggers errors-in-variables attenuation inside the normal matrix $\mathbf{G}^\top \mathbf{G}$. Worse still, unconstrained sparse regression frequently returns small negative high-order damping or stiffness coefficients (such as $c_1 < 0$ or $k_{n5} < 0$), violating passivity and causing forward numerical integrations to blow up or erase coexisting attractors.
+\end{enumerate}
+
+Crucially, evaluating discovered models purely via short-horizon trajectory error obscures whether key \emph{dynamical invariants} survive \cite{Kerschen2008normal,Kuether2015normal}. In mechanical and structural engineering---particularly in nonlinear metamaterials \cite{Fang2024advances}, multistable energy harvesters \cite{Zhang2024quad}, origami quasi-zero-stiffness isolators \cite{Wu2026performance}, pendulum inerter absorbers \cite{Lei2026vibration}, and NES devices \cite{ALShudeifat2014highly,Habib2014generalization,Ding2020designs,Chen2025characteristics,Dekemele2025softening}---design safety hinges on predicting \emph{detached resonance curves (isolas)} \cite{Detroux2015performance,Habib2018isolated}, their global basins of attraction, and impulsive targeted energy transfer (TET) thresholds. Similarly, in memristive and neuromorphic circuits \cite{Chua1971memristor,Chua1986double,Ma2025biological,Sun2025recent,Shao2025bursting,Muolo2025pinning}, reliable model discovery must reproduce double-scroll strange attractors, positive largest Lyapunov exponents (LLEs) \cite{Benettin1980lyapunov}, and period-doubling bifurcation cascades.
+
+To address these gaps, this work introduces \textbf{DPC-WSINDy} (Debiased Passivity-Constrained Multi-Scale Weak-Form SINDy), making four primary contributions:
+\begin{itemize}
+  \item \textbf{Displacement-only Li\'enard antiderivative weak form (Proposition~\ref{prop:lienard}):} We exploit exact antiderivative integration by parts so that nonlinear stiffness \emph{and} state-dependent damping ($x^p\dot{x}$) are identified directly from single-channel noisy displacements without velocity sensors or numerical differentiation.
+  \item \textbf{Exact Gaussian Hermite and symmetric Appell debiasing (Theorems~\ref{thm:hermite}--\ref{thm:appell} and Propositions~\ref{prop:rel}--\ref{prop:mse_crossover}):} Pairing a blind second-difference median absolute deviation (MAD) noise estimator (extended to colored AR(1) noise in Proposition~\ref{prop:ar1_acf}) with scaled probabilists' Hermite polynomials $\mathcal{H}_n(\tilde{x};\hat{\sigma})$ removes additive bias identically, reduces variance strictly below raw monomials (achieving uniform MSE dominance even at sample size $M=1$), and remains distribution-free exact through cubic order for all zero-mean symmetric finite-variance noise. Fourth-cumulant Appell corrections handle higher-order non-Gaussian tails, while $\hat{\sigma}_w=\sqrt{\hat{\sigma}_1^2+\hat{\sigma}_2^2}$ handles two-sensor relative-displacement coupling.
+  \item \textbf{Collinearity-aware cross-Gram IV and blind channel standardization:} We analyze the bias--variance trade-off between standard Hermite normal equations and an interleaved odd--even cross-Gram instrumental-variable (IV) operator that eliminates quadratic attenuation bias in strongly collinear cubic NES couplings. For multi-scale 3D chaotic circuits, blind debiased channel standardization prevents weak-state noise domination.
+  \item \textbf{Passivity-constrained STQP and GPU-verified dynamical fidelity (Theorem~\ref{thm:passivity}, Corollary~\ref{cor:forced_iss}, and Proposition~\ref{prop:qzs_taylor}):} Embedding coercivity and high-amplitude dissipativity inequalities inside sequential thresholded quadratic programming promotes bounded autonomous and forced rollouts. Across four benchmarks (including a non-polynomial oblique-spring quasi-zero-stiffness isolator and head-to-head comparison against weak E-WSINDy), custom FP64 CUDA kernels on an NVIDIA GeForce RTX~3050 certify 64-IC rollout boundedness, $220\times 220$ (48,400-trajectory) NES detached-isola basins, 600-slice period-doubling bifurcations, and a 10,000-point 2D $(\alpha,\beta)$ Lyapunov stability atlas (Supplementary Material Fig.~S1).
+\end{itemize}
+
+The remainder of this paper is organized as follows. Section~\ref{sec:formulation} formulates the displacement-only weak representation and quantifies EIV bias. Section~\ref{sec:method} presents the complete DPC-WSINDy methodology and theoretical guarantees. Section~\ref{sec:experiments} reports Monte Carlo and GPU-accelerated dynamical fidelity benchmarks across four nonlinear systems, plus colored/non-Gaussian/outlier and hyperparameter sensitivity studies. Section~\ref{sec:discussion} examines algorithmic trade-offs, computational scaling, limitations, and experimental pathways, followed by conclusions in Section~\ref{sec:conclusions}. Formal proofs are collected in Appendix~\ref{app:proofs}, and extended derivations, tables, and the 2D Lyapunov atlas appear in the Supplementary Material.
+
+% ===========================================================================
+\section{Problem Formulation and Weak-Form Errors-in-Variables Bias}\label{sec:formulation}
+
+\subsection{System Classes and Measurement Model}
+
+We consider two broad classes of continuous-time nonlinear dynamical systems sampled uniformly at times $t_k = k\Delta t$ ($k=0,1,\dots,N-1$, total duration $T=(N-1)\Delta t$):
+\begin{enumerate}
+  \item \emph{Second-order Li\'enard-type mechanical oscillators (displacement-only):}
+  \begin{equation}\label{eq:lienard}
+    \ddot{x}(t) + \sum_{p=0}^{P} c_p\, x(t)^p \dot{x}(t) + \sum_{q=0}^{Q} k_q\, x(t)^q = u(t),
+  \end{equation}
+  where $u(t)$ is a known external excitation (or zero for autonomous dynamics), and only the noise-corrupted displacement $\tilde{x}_k = x(t_k) + \nu_k$ is observed. Coupled multi-DOF systems interacting through relative displacement $w(t)=x_1(t)-x_2(t)$ (e.g., host--NES assemblies) inherit the same structure.
+  \item \emph{First-order multivariate polynomial systems:}
+  \begin{equation}\label{eq:firstorder}
+    \dot{\mathbf{x}}(t) = \mathbf{f}(\mathbf{x}(t)) = \mathbf{\Xi}^\top \boldsymbol{\Theta}(\mathbf{x}(t)), \qquad \mathbf{x}(t) \in \mathbb{R}^d,
+  \end{equation}
+  observed via independent additive Gaussian sensor channels $\tilde{x}_{j,k} = x_j(t_k) + \nu_{j,k}$, where $\nu_{j,k} \overset{\text{i.i.d.}}{\sim} \mathcal{N}(0,\sigma_j^2)$. (Throughout, $\nu_k$ denotes noise realizations, $\eta=\sigma/\mathrm{std}(x)$ denotes the relative RMS noise level matching figure labels, and $\eta_{\mathrm{TET}}$ denotes impulsive targeted energy transfer efficiency.)
+\end{enumerate}
+
+Let $\mathcal{D}_m = \{\phi_\ell\}_{\ell=1}^{M}$ denote a bank of compactly supported polynomial test functions centered at $t_\ell$ with half-width $L_\ell = h_\ell \Delta t$:
+\begin{equation}\label{eq:testfn}
+  \phi_\ell(t) = \left(1 - \tau_\ell^2\right)^r \mathbf{1}_{|\tau_\ell|<1}, \qquad \tau_\ell = \frac{t - t_\ell}{L_\ell}, \qquad r \ge 4.
+\end{equation}
+Because $r=5$ by default in Eq.~\eqref{eq:testfn}, every $\phi_\ell \in C^4(\mathbb{R})$ satisfies vanishing boundary conditions $\phi_\ell = \dot{\phi}_\ell = \ddot{\phi}_\ell = 0$ at $t_\ell \pm L_\ell$. Figure~\ref{fig:framework}a illustrates two schematic time scales $L_1=0.55$ and $L_2=1.00$ together with normalized analytic derivatives $\dot{\phi}$ and $\ddot{\phi}$.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_framework_and_bias}
+  \caption{Weak-form construction and errors-in-variables (EIV) bias diagnostics. \textbf{a}~Multi-scale compactly supported $C^4$ polynomial test functions ($r=5$) with fast ($L_1=0.55$) and mid ($L_2=1.00$) half-widths alongside normalized first and second derivatives. \textbf{b}~Relative weak-form error of the cubic functional $\langle \phi, \tilde{x}^3\rangle$ versus relative Gaussian noise $\eta$ (50 trials per level), matching the analytical bias curve $3\sigma^2\langle\phi,x\rangle$ and demonstrating more than $2.4\times$ error reduction with scaled Hermite debiasing $\mathcal{H}_3(\tilde{x};\hat{\sigma})$. \textbf{c}~Accuracy of the blind second-difference MAD noise estimator $\hat{\sigma}_{\mathrm{MAD}}$ across $\eta\in[0\%,40\%]$ (mean relative error $0.31\%$).}
+  \label{fig:framework}
+\end{figure*}
+
+\subsection{Displacement-Only Li\'enard Antiderivative Weak Form}
+
+Integrating Eq.~\eqref{eq:lienard} against $\phi_\ell(t)$ yields an exact velocity-free linear regression system.
+
+\begin{proposition}[Displacement-Only Li\'enard Weak Form]\label{prop:lienard}
+For any $x \in C^2([t_\ell - L_\ell, t_\ell + L_\ell])$ and test function $\phi_\ell \in C^2$ vanishing with $\dot{\phi}_\ell$ at $t_\ell \pm L_\ell$, the second-order Li\'enard equation~\eqref{eq:lienard} satisfies the exact integral identity
+\begin{equation}\label{eq:lienard_weak}
+  \sum_{q=0}^{Q} k_q \int_{t_\ell - L_\ell}^{t_\ell + L_\ell} \phi_\ell(t)\, x(t)^q \,dt
+  - \sum_{p=0}^{P} \frac{c_p}{p+1} \int_{t_\ell - L_\ell}^{t_\ell + L_\ell} \dot{\phi}_\ell(t)\, x(t)^{p+1}\,dt
+  - \int_{t_\ell - L_\ell}^{t_\ell + L_\ell} \phi_\ell(t)\, u(t)\,dt
+  = -\int_{t_\ell - L_\ell}^{t_\ell + L_\ell} \ddot{\phi}_\ell(t)\, x(t)\,dt.
+\end{equation}
+\end{proposition}
+
+Crucially, Eq.~\eqref{eq:lienard_weak} eliminates both $\dot{x}$ and $\ddot{x}$ identically without numerical differentiation or state reconstruction. For a coupled 2-DOF host--NES oscillator ($w=x_1-x_2$, mass ratio $\varepsilon$), adding the host and NES equations eliminates the internal nonlinear force entirely from the host momentum balance, yielding a naturally block-decoupled displacement-only weak system (detailed in Section~\ref{sec:exp_nes}).
+
+\subsection{Non-Vanishing Errors-in-Variables Bias in Raw Monomials}
+
+When the clean state $x$ in Eq.~\eqref{eq:lienard_weak} or Eq.~\eqref{eq:firstorder} is replaced by noisy measurements $\tilde{x}=x+\nu$ with $\nu \sim \mathcal{N}(0,\sigma^2)$, the expectation of a raw monomial satisfies
+\begin{equation}\label{eq:raw_bias}
+  \mathbb{E}[\tilde{x}^2] = x^2 + \sigma^2, \quad
+  \mathbb{E}[\tilde{x}^3] = x^3 + 3\sigma^2 x, \quad
+  \mathbb{E}[\tilde{x}^4] = x^4 + 6\sigma^2 x^2 + 3\sigma^4, \quad
+  \mathbb{E}[\tilde{x}^5] = x^5 + 10\sigma^2 x^3 + 15\sigma^4 x.
+\end{equation}
+Because this bias depends strictly on $\sigma^2$ and \emph{not} on the sample count $N$ or test-function width $L_\ell$, it persists asymptotically even as $T \to \infty$ and $\Delta t \to 0$. Figure~\ref{fig:framework}b confirms this analytically predicted growth on a multi-tone signal: at $\eta=40\%$ relative noise, the raw cubic weak-form error reaches $23.73\%$, closely tracking the theoretical bias norm $\|3\sigma^2\mathbf{\Phi}\mathbf{x}\|_2 / \|\mathbf{\Phi}\mathbf{x}^3\|_2 = 21.44\%$. In a cubic restoring model $k_1 x + k_3 x^3$, the spurious $+3\sigma^2 k_3 x$ term directly forces the regression to estimate a falsely negative linear stiffness $\hat{k}_1 \approx k_1 - 3\sigma^2 k_3$, fabricating artificial bistability or destroying detached resonance curves.
+
+% ===========================================================================
+\section{Debiased Passivity-Constrained Multi-Scale Weak-Form SINDy}\label{sec:method}
+
+\subsection{Blind Second-Difference MAD Noise Estimation}
+
+To eliminate bias without oracle knowledge of $\sigma$, we extract the high-frequency noise floor via the discrete second difference $d_{2,k} = \tilde{x}_{k+1} - 2\tilde{x}_k + \tilde{x}_{k-1}$. For smooth trajectories sampled with $\Delta t \ll T_0$, $\Delta^2 x(t_k) = O(\Delta t^2)$ is negligible relative to $\Delta^2 \nu_k$, which is zero-mean Gaussian with variance $\mathrm{Var}(\Delta^2 \nu_k) = (1^2 + (-2)^2 + 1^2)\sigma^2 = 6\sigma^2$. Using the robust median absolute deviation (MAD) scale estimator yields
+\begin{equation}\label{eq:mad}
+  \hat{\sigma}_{\mathrm{MAD}} = \frac{\operatorname{median}\!\left(\left|d_2 - \operatorname{median}(d_2)\right|\right)}{\sqrt{6}\,\Phi^{-1}(3/4)},
+\end{equation}
+where $\Phi^{-1}(3/4) \approx 0.67449$ is the standard normal upper quartile. As shown in Fig.~\ref{fig:framework}c, $\hat{\sigma}_{\mathrm{MAD}}$ tracks the true $\sigma$ across $\eta \in [5\%,40\%]$ with a mean relative error of only $0.31\%$ (e.g., $\hat{\sigma}_{\mathrm{MAD}} = 0.3931$ versus true $\sigma = 0.3943$ at $\eta=40\%$; at $\eta=0\%$, the curvature floor is $7.7\times 10^{-5}$). Exact machine-precision verification of the AR(1) inversion in Eq.~\eqref{eq:ar1_inv} appears in Supplementary Material Table~S2.
+
+\begin{proposition}[Blind AR(1) Second-Difference ACF Inversion and Cumulant Scaling]\label{prop:ar1_acf}
+Let $d_{2,k} = \nu_{k+1} - 2\nu_k + \nu_{k-1}$.
+\begin{enumerate}
+  \item If $\{\nu_k\}$ is stationary AR(1) with autocovariance $\gamma(h)=\sigma^2\rho^{|h|}$ ($\rho\in[0,1)$), then $\mathrm{Var}(d_{2,k}) = 2\sigma^2(1-\rho)(3-\rho)$, $\mathrm{Cov}(d_{2,k},d_{2,k+1}) = -\sigma^2(1-\rho)(4-3\rho+\rho^2)$, and the lag-1 autocorrelation $r_1(\rho) = -(4-3\rho+\rho^2)/[2(3-\rho)]$ maps $[0,1)$ strictly monotonically onto $[-2/3,-1/2)$ with exact inverse
+  \begin{equation}\label{eq:ar1_inv}
+    \rho(r_1) = \frac{3 + 2r_1 - \sqrt{4r_1^2 - 12r_1 - 7}}{2}, \qquad
+    \sigma = \sqrt{\frac{\mathrm{Var}(d_{2,k})}{2(1-\rho)(3-\rho)}}.
+  \end{equation}
+  \item For i.i.d.\ zero-mean noise with fourth cumulant $\kappa_4(\nu) = \mu_4 - 3\sigma^4$, the second-difference cumulant scales identically as $\kappa_4(d_{2,k}) = (1^4+(-2)^4+1^4)\kappa_4(\nu) = 18\,\kappa_4(\nu)$, enabling blind estimation $\hat{\kappa}_4(\nu) = \hat{\kappa}_4(d_2)/18$.
+\end{enumerate}
+\end{proposition}
+
+\subsection{Exact Gaussian Hermite and Symmetric Appell Debiasing}
+
+\begin{theorem}[Exact Unbiasedness of Scaled Hermite Basis]\label{thm:hermite}
+Let $\tilde{x} = x + \nu$ with $\nu \sim \mathcal{N}(0,\sigma^2)$, and define the scaled probabilists' Hermite polynomial of degree $n \ge 0$ recursively by
+\begin{equation}\label{eq:hermite_rec}
+  \mathcal{H}_0(\tilde{x};\sigma)=1, \quad \mathcal{H}_1(\tilde{x};\sigma)=\tilde{x}, \quad
+  \mathcal{H}_n(\tilde{x};\sigma) = \tilde{x}\,\mathcal{H}_{n-1}(\tilde{x};\sigma) - (n-1)\sigma^2 \mathcal{H}_{n-2}(\tilde{x};\sigma).
+\end{equation}
+Then for every integer $n \ge 0$ and every $x \in \mathbb{R}$,
+\begin{equation}\label{eq:hermite_unbiased}
+  \mathbb{E}_{\nu}\!\left[\mathcal{H}_n(x + \nu;\,\sigma)\right] = x^n.
+\end{equation}
+Moreover, for independent noisy channels $\tilde{x}_1,\dots,\tilde{x}_d$ with variances $\sigma_1^2,\dots,\sigma_d^2$, any multivariate monomial satisfies $\mathbb{E}[\prod_{j=1}^d \mathcal{H}_{a_j}(\tilde{x}_j;\sigma_j)] = \prod_{j=1}^d x_j^{a_j}$.
+\end{theorem}
+
+Explicitly, the first five Hermite basis functions used in our dictionaries are $\mathcal{H}_1=\tilde{x}$, $\mathcal{H}_2=\tilde{x}^2-\sigma^2$, $\mathcal{H}_3=\tilde{x}^3-3\sigma^2\tilde{x}$, $\mathcal{H}_4=\tilde{x}^4-6\sigma^2\tilde{x}^2+3\sigma^4$, and $\mathcal{H}_5=\tilde{x}^5-10\sigma^2\tilde{x}^3+15\sigma^4\tilde{x}$. All identities~\eqref{eq:hermite_unbiased} are symbolically verified in our companion \texttt{SymPy} script (\texttt{verify\_symbolic.py}). Figure~\ref{fig:framework}b demonstrates that substituting $\mathcal{H}_3(\tilde{x};\hat{\sigma}_{\mathrm{MAD}})$ cuts the 40\%-noise cubic weak-form error from $23.73\%$ down to $9.62\%$, leaving only finite-sample zero-mean variance that decays with multi-scale averaging.
+
+\begin{proposition}[Variance-Additive Relative-Displacement Debiasing]\label{prop:rel}
+Suppose two independent sensors measure $\tilde{x}_1 = x_1 + \nu_1$ and $\tilde{x}_2 = x_2 + \nu_2$ with $\nu_j \sim \mathcal{N}(0,\sigma_j^2)$, and define the relative coordinate $\tilde{w} = \tilde{x}_1 - \tilde{x}_2$. Then $\nu_w = \nu_1 - \nu_2 \sim \mathcal{N}(0,\sigma_1^2+\sigma_2^2)$, so setting $\sigma_w = \sqrt{\sigma_1^2+\sigma_2^2}$ yields exact unbiasedness:
+\begin{equation}\label{eq:rel_unbiased}
+  \mathbb{E}\!\left[\mathcal{H}_n(\tilde{w};\,\sigma_w)\right] = (x_1 - x_2)^n \qquad \forall n \ge 0.
+\end{equation}
+\end{proposition}
+
+\begin{theorem}[Appell Cumulant-Corrected Debiasing for General Symmetric Noise]\label{thm:appell}
+Let $\tilde{x} = x + \nu$, where $\nu$ is any zero-mean symmetric random variable with finite sixth moment, variance $\sigma^2$, and fourth cumulant $\kappa_4 = \mu_4 - 3\sigma^4$. Define the Appell polynomials $\{A_n\}_{n=0}^{\infty}$ via $\sum_{n=0}^{\infty} A_n(\tilde{x}) s^n/n! = \exp(\tilde{x}s - K_\nu(s))$, where $K_\nu(s)=\log\mathbb{E}[e^{s\nu}]$. Then:
+\begin{enumerate}
+  \item For $n\in\{0,1,2,3\}$, $A_n(\tilde{x};\sigma,\kappa_4) \equiv \mathcal{H}_n(\tilde{x};\sigma)$ is independent of $\kappa_4$, so Hermite debiasing is \emph{identically unbiased} for all zero-mean symmetric finite-variance noise distributions (e.g., uniform, Laplace, Student-$t$).
+  \item For $n=4,5$, exact unbiasedness $\mathbb{E}[A_n(x+\nu)]=x^n$ holds with
+  \begin{equation}\label{eq:appell_45}
+    A_4(\tilde{x};\sigma,\kappa_4) = \mathcal{H}_4(\tilde{x};\sigma) - \kappa_4, \qquad
+    A_5(\tilde{x};\sigma,\kappa_4) = \mathcal{H}_5(\tilde{x};\sigma) - 5\kappa_4\tilde{x},
+  \end{equation}
+  while uncorrected $\mathcal{H}_4,\mathcal{H}_5$ incur residual biases $\kappa_4$ and $5\kappa_4 x$, respectively. (Order $n=6$ is verified in Supplementary Material Section~S1.1.)
+\end{enumerate}
+\end{theorem}
+
+\begin{proposition}[Exact Variance and Uniform MSE Dominance of Hermite Basis]\label{prop:mse_crossover}
+For Gaussian noise $\nu\sim\mathcal{N}(0,\sigma^2)$ and $n\in\{1,\dots,5\}$, $\mathrm{Var}(\mathcal{H}_n(x+\nu;\sigma)) = \sum_{k=1}^{n}\binom{n}{k}^2 k!\,\sigma^{2k}x^{2(n-k)}$. For $M$ independent evaluations with dimensionless noise-to-signal ratio $r=\sigma/|x|$ ($x\neq 0$), the exact MSE crossover threshold $M^*(n,r) = [\mathrm{Var}(\mathcal{H}_n)-\mathrm{Var}(\tilde{x}^n)]/\mathrm{Bias}(\tilde{x}^n)^2$ satisfies $M^*(2,r)=0$, $M^*(3,r)=-(r^2+2)$, and $M^*(n,r) < 0$ strictly for $n=3,4,5$ and all $r>0$ (exact formulas and table in Supplementary Material Section~S1.2). Hence Hermite debiasing simultaneously eliminates bias \emph{and} reduces variance, dominating raw monomials in MSE for every sample count $M\ge 1$.
+\end{proposition}
+
+\subsection{Multi-Scale Weighting, Cross-Gram IV, and Blind Standardization}
+
+To resolve both rapid transient bursts and slow nonlinear envelopes without manual single-scale tuning, we stack test functions from three half-widths $\{L_{\mathrm{fast}}, L_{\mathrm{mid}}, L_{\mathrm{slow}}\}$ and normalize each row of $(\mathbf{\Phi},\dot{\mathbf{\Phi}},\ddot{\mathbf{\Phi}})$ by $\|\mathrm{d}^q \phi_\ell\|_2$, where $q=2$ for second-order systems and $q=1$ for first-order systems.
+
+\paragraph{Interleaved odd--even cross-Gram IV for strongly collinear terms.}
+While Theorem~\ref{thm:hermite} eliminates additive bias in the regressor matrix $\mathbf{G}$, strongly collinear weak-form regressor columns such as $(\mathbf{\Phi}\mathbf{w}, \mathbf{\Phi}\mathbf{w}^3)$ in narrow-band NES strokes ($\mathrm{corr}(\mathbf{\Phi}\mathbf{w}, \mathbf{\Phi}\mathbf{w}^3)=0.975$; raw signal correlation $\mathrm{corr}(w,w^3)=0.911$) exhibit \emph{quadratic attenuation bias} in the normal matrix $\mathbf{G}^\top\mathbf{G}$ because the same noise realization multiplies itself. Splitting the sampled series into even ($\{t_{2k}\}$) and odd ($\{t_{2k+1}\}$) sublattices (halving sample-count half-widths to $\lfloor h_s/2\rfloor$ to preserve physical time support $L_s=h_s\Delta t$) produces statistically independent noise realizations over nearly identical smooth states (for $\Delta t \ll T_0$), giving the unbiased symmetric cross-Gram estimator
+\begin{equation}\label{eq:crossgram}
+  \mathbf{H}_{\mathrm{IV}}(\gamma) = \gamma \cdot \frac{1}{2}\left(\mathbf{G}_{\mathrm{e}}^\top \mathbf{G}_{\mathrm{o}} + \mathbf{G}_{\mathrm{o}}^\top \mathbf{G}_{\mathrm{e}}\right) + (1-\gamma)\cdot \frac{1}{2}\left(\mathbf{G}_{\mathrm{e}}^\top \mathbf{G}_{\mathrm{e}} + \mathbf{G}_{\mathrm{o}}^\top \mathbf{G}_{\mathrm{o}}\right), \quad
+  \mathbf{g}_{\mathrm{IV}} = \frac{1}{2}\left(\mathbf{G}_{\mathrm{e}}^\top \mathbf{b}_{\mathrm{o}} + \mathbf{G}_{\mathrm{o}}^\top \mathbf{b}_{\mathrm{e}}\right),
+\end{equation}
+with light shrinkage $\gamma=0.90$ for variance control. Crucially, to prevent pruned high-variance quintic terms (whose pure-noise variance scales as $\mathbb{E}[\mathcal{H}_5(\nu;\sigma)^2] = 5!\,\sigma^{10} = 120\sigma^{10}$, with linear bias-correction term $+15\sigma^4\tilde{x}$) from polluting the active subspace, spectral positive-semidefinite (PSD) projection (floor $\max(\lambda, 10^{-7}\max|\text{eig}|)$) is applied \emph{strictly inside the active support submatrix} $\mathbf{H}_{\mathrm{IV}}[\mathcal{S},\mathcal{S}]$. We also explicitly note the bias--variance trade-off: for non-collinear dictionaries containing high-order $x^5$ damping/stiffness terms at 30\%--40\% noise (Benchmark~I), standard Hermite normal equations yield lower variance and are preferred; for strongly collinear cubic NES couplings (Benchmark~II), enabling Eq.~\eqref{eq:crossgram} removes cubic attenuation completely.
+
+\paragraph{Blind debiased channel standardization.}
+In multivariate oscillators whose states span an order of magnitude (e.g., Chua circuit where $\mathrm{std}(x)\approx 1.87$, $\mathrm{std}(y)\approx 0.22$, $\mathrm{std}(z)\approx 2.09$), raw thresholding inadvertently prunes small-amplitude terms in the weak channel. We rescale each channel by its blind debiased standard deviation
+\begin{equation}\label{eq:std}
+  \hat{s}_j = \sqrt{\max\!\left(\operatorname{Var}(\tilde{x}_j) - \hat{\sigma}_j^2,\; 0.05\,\operatorname{Var}(\tilde{x}_j)\right)}, \qquad \tilde{u}_j = \tilde{x}_j / \hat{s}_j, \qquad \hat{\sigma}_{u,j} = \hat{\sigma}_j / \hat{s}_j,
+\end{equation}
+solve the Hermite-debiased sparse regression in dimensionless $\tilde{\mathbf{u}}$-coordinates (where active coefficients are $O(1)$), and map identified coefficients exactly back via $\xi_{a,j} = \xi^{(u)}_{a,j}\,\hat{s}_j / \prod_{m=1}^d \hat{s}_m^{a_m}$. The $0.05\,\operatorname{Var}(\tilde{x}_j)$ floor prevents sign reversal or division by zero at extreme low SNR ($\eta \gtrsim 97\%$, i.e., SNR $< 0\,$dB) and is never activated throughout our $\eta \le 40\%$ test range.
+
+\subsection{Passivity-Constrained STQP (PC-STQP)}
+
+To prevent non-physical high-amplitude blow-up under heavy noise, we enforce convex linear inequalities and box bounds encoding asymptotic coercivity and dissipativity at each iterative support-refinement step:
+\begin{equation}\label{eq:pcstqp}
+  \boldsymbol{\xi}^{(k+1)} = \arg\min_{\boldsymbol{\xi}:\,\mathrm{supp}(\boldsymbol{\xi})\subseteq \mathcal{S}^{(k)}}
+  \;\frac{1}{2}\boldsymbol{\xi}^\top \mathbf{H} \boldsymbol{\xi} - \mathbf{g}^\top \boldsymbol{\xi} + \frac{\lambda}{2}\|\boldsymbol{\xi}\|_2^2
+  \qquad \text{s.t.} \quad \mathbf{l} \le \boldsymbol{\xi} \le \mathbf{u}, \quad \mathbf{A}_{\mathrm{diss}}\boldsymbol{\xi} \le \mathbf{b}_{\mathrm{diss}}.
+\end{equation}
+In our implementation, Eq.~\eqref{eq:pcstqp} is solved in normalized feature coordinates via SLSQP (\texttt{ftol}$=10^{-12}$, \texttt{maxiter}$=400$), followed by hard thresholding $\mathcal{S}^{(k+1)} = \{j : |\xi_j^{(k+1)}| \ge \tau\} \cup \mathcal{P}$, where $\mathcal{P}$ protects essential coercivity/damping channels from premature pruning.
+
+\begin{theorem}[Ultimate Boundedness under PC-STQP]\label{thm:passivity}
+Consider an autonomous Li\'enard oscillator $\ddot{x} + c(x)\dot{x} + k(x) = 0$ with polynomial damping $c(x)$ and restoring force $k(x)$ satisfying the PC-STQP constraints: (i) odd-degree coercivity ($k_Q > 0$ for odd $Q$, $c_P > 0$ for even $P$) and (ii) strict positivity of $c(x) \ge c_{\min} > 0$ and $x k(x) \ge \kappa_{\min} x^2 > 0$ for $|x| \ge R_0$. Then the modified Li\'enard energy Lyapunov function
+\begin{equation}\label{eq:lyapunov}
+  V(x,\dot{x}) = \frac{1}{2}\dot{x}^2 + \int_0^x k(s)\,ds
+\end{equation}
+is radially unbounded and satisfies $\dot{V}(x,\dot{x}) = -c(x)\dot{x}^2 \le -c_{\min}\dot{x}^2 < 0$ outside the vertical strip $|x| < R_0$. By LaSalle's invariance principle, every trajectory starting from any finite initial state enters and remains inside a compact positively invariant set $\mathcal{B}\subset\mathbb{R}^2$ for all $t \ge 0$.
+\end{theorem}
+
+\begin{corollary}[Forced Input-to-State Ultimate Boundedness]\label{cor:forced_iss}
+For the forced Li\'enard oscillator $\ddot{x} + c(x)\dot{x} + k(x) = u(t)$ with $|u(t)|\le U_{\max}$ and polynomials $c(x)$ (even degree $P\ge 0$, $c_P>0$), $k(x)$ (odd degree $Q\ge 1$, $k_Q>0$) satisfying the sharp degree condition $Q \ge P + 1$ and $c(x)\ge c_{\min}>0$, $xk(x)\ge \kappa_{\min}x^2>0$ on $|x|\ge R_0$, choosing $0 < \delta < \min(c_{\min}/2, k_Q/(4c_P), \delta_{\mathrm{coerc}})$ (with the $k_Q/(4c_P)$ cap needed at the boundary $Q=P+1$, and $\delta_{\mathrm{coerc}}=\sqrt{k_1/2}$ if $Q=1$, else $+\infty$) in $V_\delta(x,v)=\frac{1}{2}v^2+\int_0^x k(s)\,ds+\delta xv$ yields, on $|x|\ge R_1 \ge R_0$,
+\begin{equation}\label{eq:iss_bound}
+  \dot{V}_\delta(x,v) \le -\left(\tfrac{c_{\min}}{2}-\delta\right)v^2 - \frac{\delta}{2}xk(x) + \left(\frac{1}{c_{\min}}+\frac{\delta}{\kappa_{\min}}\right)U_{\max}^2.
+\end{equation}
+Thus every forced trajectory enters a compact positively invariant absorbing set whenever $c(x)\ge c_{\min}>0$ globally (and remains ultimately bounded when $c(x)$ is locally negative on $|x|<R_0$ with even degree $P\ge 2$, since high-velocity strip crossings lose net momentum $\int_{-R_1}^{R_1}c(x)\,dx > 0$ for sufficiently large $R_1$).
+\end{corollary}
+
+\emph{Remark on finite-grid solver constraints.} In numerical practice, strict global polynomial positivity is ensured when high-degree odd damping terms ($c_3$) and even stiffness terms ($k_4$) are constrained to zero or bounded (as in Benchmark~IV, where $k_5\ge 0, k_3\ge 0.1, c_0\ge 0.005, c_2\ge 0$ enforce Theorem~\ref{thm:passivity}/Corollary~\ref{cor:forced_iss} rigorously). In Benchmark~I, our solver instead uses a lightweight two-point collocation proxy at $x=\pm 3.5$ with $c_3$ unconstrained; consequently, global boundedness is guaranteed only inside the active collocation region rather than globally as $x\to-\infty$ (explicitly audited in Section~\ref{sec:exp_b1}). For Benchmark~II (4D coupled) and Benchmark~III (3D Chua with unconstrained cubic cross-terms), passivity bounds serve as convex regularizers that substantially improve finite-horizon rollout stability.
+
+The complete DPC-WSINDy workflow is summarized in Algorithm~\ref{alg:dpc}.
+
+\begin{algorithm}[t]
+\caption{DPC-WSINDy: Debiased Passivity-Constrained Multi-Scale Weak-Form SINDy}\label{alg:dpc}
+\begin{algorithmic}[1]
+\REQUIRE Noisy time series $\tilde{\mathbf{x}}(t_k)$ sampled at $\Delta t$, optional forcing $\mathbf{u}(t_k)$, half-widths $\{h_s\}$, threshold $\tau$, passivity constraints $(\mathbf{l},\mathbf{u},\mathbf{A}_{\mathrm{diss}},\mathbf{b}_{\mathrm{diss}})$, protection set $\mathcal{P}$, optional cross-Gram flag \texttt{use\_iv} (activated automatically when $\mathrm{corr}(\mathbf{\Phi}\mathbf{w},\mathbf{\Phi}\mathbf{w}^3)>0.95$).
+\STATE Estimate noise standard deviation $\hat{\sigma}_j \leftarrow \hat{\sigma}_{\mathrm{MAD}}(\tilde{x}_j)$ via Eq.~\eqref{eq:mad} (or AR(1)-calibrated Eq.~\eqref{eq:ar1_inv}, and $\hat{\sigma}_w = \sqrt{\hat{\sigma}_1^2+\hat{\sigma}_2^2}$ for relative-displacement channels).
+\STATE If multivariate channels have disparate scales, apply blind debiased standardization~\eqref{eq:std}.
+\STATE Construct multi-scale $C^4$ ($r=5$) polynomial test-function matrices $(\mathbf{\Phi},\dot{\mathbf{\Phi}},\ddot{\mathbf{\Phi}})$ with row-wise derivative normalization.
+\STATE Assemble Hermite- (or Appell-) debiased weak-form library $\mathbf{G}$ and right-hand side $\mathbf{b}$ via Proposition~\ref{prop:lienard} (displacement-only) or Theorem~\ref{thm:hermite} (first-order).
+\IF{\texttt{use\_iv} (high-collinearity cubic coupling)}
+  \STATE Split onto even/odd subgrids with halved sample half-widths $\lfloor h_s/2\rfloor$ and build symmetric shrunk cross-Gram pair $(\mathbf{H}_{\mathrm{IV}},\mathbf{g}_{\mathrm{IV}})$ via Eq.~\eqref{eq:crossgram} ($\gamma=0.90$).
+\ELSE
+  \STATE Form $(\mathbf{H},\mathbf{g}) \leftarrow (\mathbf{G}^\top\mathbf{G}, \mathbf{G}^\top\mathbf{b})$.
+\ENDIF
+\STATE Initialize active support $\mathcal{S}^{(0)} \leftarrow \{1,\dots,K\}$.
+\REPEAT
+  \STATE Solve convex QP~\eqref{eq:pcstqp} restricted to $\mathcal{S}^{(k)}$ (with active-subspace PSD projection when \texttt{use\_iv} is active).
+  \STATE Update $\mathcal{S}^{(k+1)} \leftarrow \{j : |\xi_j^{(k+1)}| \ge \tau\} \cup \mathcal{P}$.
+\UNTIL{$\mathcal{S}^{(k+1)} = \mathcal{S}^{(k)}$ or maximum iterations reached.}
+\STATE Map standardized coefficients back to physical coordinates if Step~2 was applied.
+\RETURN Identified sparse coefficient vector $\hat{\boldsymbol{\xi}}$.
+\end{algorithmic}
+\end{algorithm}
+
+% ===========================================================================
+\section{Numerical Experiments and Dynamical Fidelity Benchmarks}\label{sec:experiments}
+
+All clean reference trajectories are integrated with \texttt{DOP853} ($\mathrm{rtol}=10^{-10}$, $\mathrm{atol}=10^{-12}$) and corrupted by i.i.d.\ zero-mean Gaussian noise scaled to relative RMS amplitude $\eta \in [0\%,40\%]$ ($\sigma_j = \eta\,\mathrm{std}(x_j)$). We compare five methods:
+\begin{itemize}
+  \item \textbf{SINDy}: Savitzky--Golay smoothing/differentiation plus column-normalized STLSQ \cite{Brunton2016discovering}.
+  \item \textbf{WSINDy}: Single-scale weak-form SINDy using raw monomials and STLSQ \cite{Messenger2021weakb}.
+  \item \textbf{E-WSINDy} (Benchmark~I \& IV): Weak ensemble-SINDy \cite{Fasel2022ensemble} applying bootstrap row-bagging ($B=30$, $80\%$ subsampling, median aggregation, inclusion probability $p_{\mathrm{inc}}\ge 0.50$) to the \emph{exact same} multi-scale $C^4$ raw-monomial weak matrix as DPC-WSINDy.
+  \item \textbf{mWSINDy-Debiased} (ablation): Multi-scale test functions plus Hermite debiasing (and standardization in Benchmark~III), \emph{without} passivity constraints or cross-Gram IV.
+  \item \textbf{DPC-WSINDy} (proposed): Full Algorithm~\ref{alg:dpc} (cross-Gram IV activated in Benchmark~II).
+\end{itemize}
+Primary metrics include relative parameter error $E_\xi = \|\hat{\boldsymbol{\xi}}-\boldsymbol{\xi}^*\|_2/\|\boldsymbol{\xi}^*\|_2$ (clipped at $1000\%$ in Benchmark~I and $500\%$ in Benchmarks~II--III solely to prevent extreme divergent baseline outliers from dominating mean/SD summaries), active-support $F_1$ score, and long-horizon rollout boundedness rate (RBR) over 64 unseen initial conditions. Global RBR evaluations, $220\times 220$ basins of attraction, and 600-slice bifurcation diagrams are executed in double precision (FP64) via custom CUDA 12.4 kernels (\texttt{cuda\_kernels.cu}, \texttt{cuda\_qzs\_and\_scaling.cu}) on an NVIDIA GeForce RTX~3050 GPU (20 SMs, 8,191~MiB VRAM). Total end-to-end runtime for the core 50-trial Benchmarks~I--III suite (seed \texttt{2026}) was $120.1\text{ s}$. Table~\ref{tab:hyperparams} summarizes all algorithmic hyperparameters and protection sets verbatim for full reproducibility.
+
+\begin{table*}[t]
+\centering
+\caption{Hyperparameters and implementation settings across Benchmarks~I--IV (matching \texttt{src/dpc\_wsindy.py}, \texttt{src/run\_benchmarks.py}, and \texttt{src/run\_benchmark4\_qzs\_and\_esindy.py} verbatim).}\label{tab:hyperparams}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Setting & Bench.~I (Duffing--VdP) & Bench.~II (Host--NES) & Bench.~III (Chua) & Bench.~IV (QZS) \\
+\midrule
+Half-widths $L_s$ (s) & $\{0.55,1.10,1.85\}$ & $\{0.65,1.25,2.10\}$ & $\{0.21,0.36,0.56\}$ & $\{0.65,1.30,2.20\}$ \\
+Test smoothness $r$ & $5$ ($C^4$) & $5$ ($C^4$) & $5$ ($C^4$) & $5$ ($C^4$) \\
+$\tau$ (baselines) & $0.06$ & $0.015$ & $0.18$ & $0.025$ \\
+$\tau$ (DPC-WSINDy) & $0.06$ & $0.0$ (host), $0.12$ (NES) & $0.35$ (std.\ units) & $0.025$ \\
+Ridge $\lambda$ & $10^{-7}$ & $10^{-8}$ (host), $10^{-7}$ (NES) & $10^{-6}$ & $10^{-7}$ \\
+Cross-Gram IV & Off & On ($\gamma=0.90$, $h_s/2$) & Off & Off \\
+Protect set $\mathcal{P}$ & $\{k_3,c_2\}$ & $\{c_1,k_1,f_0\},\{c_n,k_{n3}\}$ & Diag.\ linear/cubic & $\{k_3,k_5,c_0,c_2\}$ \\
+Error cap (\%) & $1000$ & $500$ & $500$ & None (force $L_2$) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\subsection{Benchmark I: Asymmetric Bistable Duffing--Van der Pol Oscillator (Displacement-Only)}\label{sec:exp_b1}
+
+Consider the forced asymmetric bistable Duffing--Van der Pol oscillator
+\begin{equation}\label{eq:b1}
+  \ddot{x} + (c_0 + c_2 x^2)\dot{x} + k_1 x + k_2 x^2 + k_3 x^3 = F_1\cos(\omega_1 t) + F_2\sin(\omega_2 t),
+\end{equation}
+with true active parameters $c_0=-0.25$, $c_2=0.50$, $k_1=-1.00$, $k_2=0.25$, $k_3=1.00$, $F_1=0.45$, $F_2=0.35$, $\omega_1=0.85$, and $\omega_2=1.37$ (and $k_0=k_4=k_5=c_1=c_3=0$ in Eq.~\eqref{eq:b1}). The candidate library contains 12 terms ($\{1,x,\dots,x^5,\dot{x},x\dot{x},x^2\dot{x},x^3\dot{x},\cos(\omega_1 t),\sin(\omega_2 t)\}$). Sampling spans $t\in[0,60]$ at $\Delta t=0.02$ ($N=3000$), and \emph{only the noisy displacement $\tilde{x}(t)$ is provided}. Passivity constraints enforce $k_3\ge 0.05$, $k_5\ge 0$, $c_2\ge 0.02$, and positive high-amplitude damping/restoring slope at $x=\pm 3.5$.
+
+\begin{table*}[t]
+\centering
+\caption{Benchmark~I (asymmetric bistable Duffing--Van der Pol, displacement-only, $N_{\mathrm{MC}}=50$ trials, 64-IC GPU RBR over $t\in[0,80]$). Values report mean relative error $E_\xi$ (\%) ($\pm 1$\,SD envelopes plotted in Fig.~\ref{fig:b1}a), mean support $F_1$, and RBR (\%). Total RTX~3050 RBR kernel time: $1.96\text{ s}$.}\label{tab:b1}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+Noise $\eta$ & Metric & SINDy & WSINDy & mWSINDy-Deb. & \textbf{DPC-WSINDy} \\
+\midrule
+\multirow{2}{*}{0\%}  & $E_\xi$ ($F_1$) & 0.00 (1.00) & 0.00 (1.00) & 0.00 (1.00) & \textbf{0.00 (1.00)} \\
+                      & RBR             & 100.00      & 100.00      & 100.00      & \textbf{100.00} \\
+\midrule
+\multirow{2}{*}{5\%}  & $E_\xi$ ($F_1$) & 40.71 (0.81) & 4.51 (0.99) & 1.14 (1.00) & \textbf{1.14 (1.00)} \\
+                      & RBR             & 100.00       & 100.00      & 100.00      & \textbf{100.00} \\
+\midrule
+\multirow{2}{*}{10\%} & $E_\xi$ ($F_1$) & 69.11 (0.77) & 12.28 (0.93) & 2.32 (1.00) & \textbf{2.32 (1.00)} \\
+                      & RBR             & 100.00       & 100.00       & 100.00      & \textbf{100.00} \\
+\midrule
+\multirow{2}{*}{20\%} & $E_\xi$ ($F_1$) & 99.82 (0.73) & 36.59 (0.82) & 7.98 (0.96) & \textbf{6.48 (0.97)} \\
+                      & RBR             & 96.81        & 99.75        & 100.00      & \textbf{100.00} \\
+\midrule
+\multirow{2}{*}{30\%} & $E_\xi$ ($F_1$) & 99.54 (0.72) & 62.27 (0.80) & 17.04 (0.92) & \textbf{12.28 (0.94)} \\
+                      & RBR             & 97.59        & 99.41        & 99.97        & \textbf{100.00} \\
+\midrule
+\multirow{2}{*}{40\%} & $E_\xi$ ($F_1$) & 126.77 (0.72) & 103.38 (0.75) & 26.09 (0.85) & \textbf{20.45 (0.88)} \\
+                      & RBR             & 94.84         & 98.31         & 99.91        & \textbf{100.00} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Table~\ref{tab:b1} and Fig.~\ref{fig:b1} reveal dramatic improvements across the entire noise range. At $\eta=0\%$, all methods achieve exact recovery ($E_\xi=0.00\%$, $F_1=1.00$). Once noise is introduced, Savitzky--Golay double differentiation collapses SINDy above $40\%$ error even at $\eta=5\%$. Standard raw-monomial WSINDy degrades steadily from $12.28\%$ ($\eta=10\%$) to $103.38\%$ ($\eta=40\%$) owing to EIV bias: in Fig.~\ref{fig:b1}d, raw WSINDy severely exaggerates negative linear stiffness ($\hat{k}_1=-1.777$ vs.\ $-1.000$) and cubic stiffness ($\hat{k}_3=1.415$ vs.\ $1.000$), trapping the forced response inside the left potential well instead of reproducing cross-well motion (Fig.~\ref{fig:b1}c). By contrast, DPC-WSINDy achieves $E_\xi=12.28\%$ at $\eta=30\%$ ($5.1\times$ lower than WSINDy) and $20.45\%$ at $\eta=40\%$ ($5.1\times$ lower than WSINDy), preserves cross-well orbits faithfully, and maintains a $100.00\%$ RBR across all $3{,}200$ tested rollouts ($50\times 64$ ICs on $[-2.5,2.5]^2$) at every noise level (vs.\ $3{,}199/3{,}200 = 99.97\%$ at $30\%$ and $3{,}197/3{,}200 = 99.91\%$ at $40\%$ for \texttt{mWSINDy-Debiased}). Note transparently that on trial~0 at $\eta=30\%$, leaving $c_3$ unconstrained produces a small spurious term $\hat{c}_3=+0.1184$, so $\hat{c}(x) > 0$ holds throughout the operational domain $x > -4.323$ (well outside the tested $[-2.5,2.5]$ phase-space region) though not as $x\to-\infty$; enforcing the strict Theorem~\ref{thm:passivity}/Corollary~\ref{cor:forced_iss} variant ($k_4=c_3=0$, \texttt{DPC-WSINDy-Strict}; Supplementary Material Section~S4, Fig.~S2a,d) closes this gap completely ($100.0\%$ global certification across all $200$ trials at $\eta\in[10\%,40\%]$) while \emph{further} improving accuracy to $E_\xi=9.12\%$ ($F_1=0.984$) at $\eta=30\%$ and $14.85\%$ ($F_1=0.967$) at $\eta=40\%$.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_duffing_vdp_benchmark}
+  \caption{Benchmark~I results for the asymmetric bistable Duffing--Van der Pol oscillator (displacement-only input, $N_{\mathrm{MC}}=50$). \textbf{a}~Mean relative parameter error $E_\xi$ ($\pm 1$ SD shading) on a logarithmic scale across $\eta\in[0\%,40\%]$. \textbf{b}~Representative single-channel noisy displacement observation at $\eta=30\%$ (no velocity signal provided). \textbf{c}~Reconstructed forced phase portrait ($t\in[20,60]$) at $\eta=30\%$, where raw WSINDy collapses into the left well while DPC-WSINDy preserves cross-well dynamics. \textbf{d}~Comparison of the seven true active coefficients at $\eta=30\%$.}
+  \label{fig:b1}
+\end{figure*}
+
+\subsection{Benchmark II: 2-DOF Host--NES System, Detached Isola, and Impulse TET}\label{sec:exp_nes}
+
+We next investigate a lightly damped linear host structure coupled to an essentially nonlinear cubic NES ($\varepsilon=0.05$):
+\begin{equation}\label{eq:nes}
+  \begin{aligned}
+    \ddot{x}_1 + c_1 \dot{x}_1 + k_1 x_1 + \varepsilon f_{\mathrm{nl}}(w,\dot{w}) &= u(t), \\
+    \ddot{x}_2 - f_{\mathrm{nl}}(w,\dot{w}) &= 0, \qquad w = x_1 - x_2,
+  \end{aligned}
+\end{equation}
+where $f_{\mathrm{nl}}(w,\dot{w}) = c_n \dot{w} + k_{n1} w + k_{n2} w^2 + k_{n3} w^3 + k_{n5} w^5$, with known mass ratio $\varepsilon=0.05$ (from direct weighing) and true parameters $c_1=0.005$, $k_1=1.0$, $c_n=0.20$, $k_{n3}=1.0$, and $k_{n1}=k_{n2}=k_{n5}=0$. Adding $\varepsilon$ times the second equation of~\eqref{eq:nes} to the first yields the exact momentum balance $\ddot{x}_1 + \varepsilon \ddot{x}_2 + c_1\dot{x}_1 + k_1 x_1 = u(t)$, decoupling host identification completely from the nonlinear NES force. Training uses a multi-tone broadband excitation $u(t)=0.085[\cos(0.92t)+0.8\cos(1.03t)+0.5\sin(0.79t)]$ over $t\in[0,200]$ ($\Delta t=0.02$), corrupted by $\eta=25\%$ independent Gaussian noise on \emph{both} displacement sensors $(\tilde{x}_1,\tilde{x}_2)$ (relative-force $E_\xi$ compares the estimated forcing scale against $1.0$, while harmonic HBM/basin evaluations set $f_0=0.050$). This setup tests genuine \emph{out-of-distribution excitation extrapolation} from broadband training to single-tone harmonic resonance and impulsive shock loading. DPC-WSINDy applies Proposition~\ref{prop:rel} ($\hat{\sigma}_w=\sqrt{\hat{\sigma}_1^2+\hat{\sigma}_2^2}$) together with the interleaved cross-Gram IV operator~\eqref{eq:crossgram} ($\gamma=0.90$, NES threshold $\tau=0.12$; full settings in Table~\ref{tab:hyperparams}).
+
+For harmonic excitation $u(t)=f_0\cos(\Omega t)$ with $f_0=0.050$, fundamental harmonic balance (HBM) with describing function $Z_n(A_w,\Omega) = (k_{n1}+\tfrac{3}{4}k_{n3}A_w^2+\tfrac{5}{8}k_{n5}A_w^4)+\mathrm{i}\Omega c_n$ gives the exact implicit amplitude equation
+\begin{equation}\label{eq:hbm}
+  \left|\left(k_1 - \Omega^2 + \mathrm{i}\Omega c_1\right)\left(1 - \frac{Z_n(A_w,\Omega)}{\Omega^2}\right) + \varepsilon Z_n(A_w,\Omega)\right|^2 A_w^2 = f_0^2.
+\end{equation}
+For the true parameters, Eq.~\eqref{eq:hbm} exhibits a closed \emph{detached resonance curve (isola)} spanning $\Omega\in[0.876,0.970]$ and $A_w\in[1.068,2.417]$ floating cleanly above the main branch, independently verified via direct \texttt{RK45/DOP853} integration (Fig.~\ref{fig:b2}a--b).
+
+\begin{table*}[t]
+\centering
+\caption{Benchmark~II (2-DOF host--NES at $\eta=25\%$ independent displacement-only noise, $N_{\mathrm{MC}}=50$ trials). Representative parameters correspond to unbiased trial~0 (quadratic coefficient $\hat{k}_{n2}$ omitted from the column: SINDy $-0.172$, WSINDy $0.000$, mWSINDy-Deb.\ $+0.022$, DPC-WSINDy $0.000$); $220\times 220$ basins computed on RTX~3050 CUDA ($48{,}400$ trajectories per map, total $24.85\text{ s}$).}\label{tab:b2}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Method & $E_\xi$ (\%) & $F_1$ & Isola rate & $\Delta\Omega_{\mathrm{peak}}$ & Basin acc.\ (\%) & $\eta_{\mathrm{TET}}(I_{\mathrm{opt}})$ (\%) & Rep.\ $[\hat{c}_1,\hat{k}_1,\hat{c}_n,\hat{k}_{n1},\hat{k}_{n3},\hat{k}_{n5}]$ \\
+\midrule
+True & --- & --- & --- & --- & --- & 93.7 & $[0.005, 1.000, 0.200, 0.000, 1.000, 0.000]$ \\
+SINDy & 375.1$\pm$52.6 & 0.67 & 0/50 (0\%) & --- & --- & --- & $[0.054, 2.175, 0.000, -0.429, 1.320, 0.841]$ \\
+WSINDy & 88.0$\pm$40.5 & 0.69 & 33/50 (66\%) & 0.0183 & 0.0 & 789.5\textsuperscript{a} & $[-0.057, 0.977, 0.150, -1.406, 1.876, -0.165]$ \\
+mWSINDy-Deb. & 17.5$\pm$5.4 & 0.77 & 3/50 (6\%) & 0.0107 & --- & --- & $[0.000, 0.999, 0.225, -0.097, 1.375, -0.164]$ \\
+\textbf{DPC-WSINDy} & 27.7$\pm$24.6 & \textbf{0.85} & 31/50 (62\%) & \textbf{0.0051} & \textbf{90.71} & \textbf{99.8} & $[0.000, 0.997, 0.218, 0.000, 0.975, 0.000]$ \\
+\bottomrule
+\end{tabular}%
+}
+\footnotetext[1]{Unphysical runaway exceeding 100\% caused by negative estimated host damping $\hat{c}_1=-0.057$ and destabilizing quintic stiffness $\hat{k}_{n5}=-0.165$. Impulsive TET integrals evaluate $\varepsilon\max(\hat{c}_n,0)(\dot{x}_1-\dot{x}_2)^2$ over $t\in[0,120]$.}
+\end{table*}
+
+Table~\ref{tab:b2} exposes a subtle, highly instructive statistical phenomenon. Without cross-Gram IV, \texttt{mWSINDy-Debiased} achieves low aggregate parameter error ($17.5\%$), yet preserves the fragile detached isola in only $3/50$ ($6\%$) trials because collinear attenuation shrinks $k_{n3}$ and leaves nonzero $\hat{k}_{n1}$ and $\hat{k}_{n5}$. Activating Eq.~\eqref{eq:crossgram} in DPC-WSINDy boosts $F_1$ to $0.85$, slashes the isola peak frequency error by $3.6\times$ ($\Delta\Omega_{\mathrm{peak}}=0.0051$ vs.\ $0.0183$ for raw WSINDy), and eliminates all three spurious nonlinear terms on trial~0 while recovering $3/4$ true active parameters ($[\hat{c}_1,\hat{k}_1,\hat{c}_n,\hat{k}_{n1},\hat{k}_{n2},\hat{k}_{n3},\hat{k}_{n5}] = [0.000,0.997,0.218,0.000,0.000,0.975,0.000]$; just $0.3\%$ error on $k_1$ and $2.5\%$ error on $k_{n3}$, with the tiny host damping $c_1=0.005$ clamped to $0.000$). Note that the even quadratic term $k_{n2}w^2$ contributes only DC and second harmonics, vanishing identically from the first-order describing function $Z_n$ in Eq.~\eqref{eq:hbm}. Although raw WSINDy appears to preserve a closed loop in $33/50$ trials under our bounding-box detector, its trial-0 estimate produces a strongly bistable artifact ($\hat{k}_{n1}=-1.406$), negative host damping ($\hat{c}_1=-0.057$), and a destabilizing quintic term ($\hat{k}_{n5}=-0.165$). Consequently, when integrated globally on the RTX~3050 GPU at $\Omega=0.93$ ($220\times 220 = 48{,}400$ trajectories per map, Fig.~\ref{fig:b2}c--d), \emph{every single WSINDy trajectory blows up} ($0.0\%$ basin accuracy), whereas DPC-WSINDy reproduces the intricate spiral separatrix with \textbf{90.71\% pixelwise accuracy} and an isola basin area of $75.05\%$ (true: $75.85\%$).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_nes_isola_continuation}
+  \caption{Benchmark~II: Detached resonance curve (isola) and GPU-accelerated global basins of attraction for the 2-DOF host--NES system at $\eta=25\%$ displacement-only noise. \textbf{a}~Full harmonic balance FRC comparing true, DPC-WSINDy, and standard WSINDy models alongside direct \texttt{RK45/DOP853} steady-state verification points on both the main branch and the detached isola. \textbf{b}~Zoomed view of the closed detached isola with 50-trial preservation statistics. \textbf{c}~True $220\times 220$ FP64 basin of attraction at $\Omega=0.93$ ($48{,}400$ trajectories; black line marks the separatrix). \textbf{d}~DPC-WSINDy basin of attraction achieving $90.71\%$ pixelwise accuracy ($\mathcal{A}_{\mathrm{iso}}=75.05\%$ vs.\ $75.85\%$; standard WSINDy diverges globally with $0.0\%$ accuracy).}
+  \label{fig:b2}
+\end{figure*}
+
+Figure~\ref{fig:tet} further evaluates \emph{impulsive targeted energy transfer (TET)}, quantified by $\eta_{\mathrm{TET}}(I_0) = \frac{100\%}{\frac{1}{2}I_0^2}\int_0^{120}\varepsilon \max(\hat{c}_n,0)(\dot{x}_1-\dot{x}_2)^2\,dt$ after initial host velocity $I_0$. DPC-WSINDy accurately captures the sharp activation jump near $I_{\mathrm{opt}}=0.585$ (true peak $93.7\%$, DPC-WSINDy $99.8\%$, slight upward offset reflecting $\hat{c}_1=0$ vs.\ true $0.005$ so virtually all energy dissipates through the NES over $t\in[0,120]$), faithfully tracks the transient envelope decay (Fig.~\ref{fig:tet}b), and reproduces 1:1 transient resonance capture at $\omega_1=1.0$ in the STFT spectrogram (Fig.~\ref{fig:tet}c). Supplementary Material Section~S5 (Fig.~S3a--b) further confirms 4D CX-A saddle-node stability, multi-harmonic distortion via direct \texttt{DOP853} periodic orbits on both true and DPC-WSINDy branches ($|W_3|/|W_1|=6.7\%$--$12.3\%$ over $\Omega\in[0.89,0.94]$, symmetry-breaking even harmonics emerging at $\Omega\ge 0.95$), and finite-horizon settling times ($t_{90}=18.7$ true vs.\ $21.0$ DPC-WSINDy); clamping $\hat{c}_1$ to a brief ringdown lower bound ($c_1=0.003$) re-closes the right HBM fold ($\Omega_{\mathrm{SN,R}}=0.9707$ vs.\ true $0.9705$, $0.02\%$ error) and tightens $\eta_{\mathrm{TET}}(120)$ from $99.9\%$ to $95.9\%$. Similarly, a matched-threshold audit ($\tau=0.015$ and $\tau=0.12$ with no hidden floor; Section~S4, Fig.~S2c) confirms that DPC-WSINDy retains the highest $F_1$ ($0.758$/$0.844$), lowest $\Delta\Omega_{\mathrm{peak}}$ ($0.0041$), and higher isola preservation ($68.0\%$) than \texttt{mWSINDy-Debiased} ($20.0\%\to 36.0\%$), while unconstrained cross-Gram IV diverges in variance ($E_\xi\approx 176\%$--$181\%$).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_nes_tet_wavelet}
+  \caption{Benchmark~II: Impulsive targeted energy transfer (TET) fidelity at $\eta=25\%$ displacement-only noise. \textbf{a}~Fraction of initial impulse energy dissipated by the NES versus impulse velocity $I_0$, showing sharp activation at $I_{\mathrm{opt}}=0.585$ (labeled $0.59$ in the plot); standard WSINDy diverges unphysically beyond $100\%$ due to negative host damping and quintic stiffness. \textbf{b}~Host transient decay comparison at $I_0=0.585$. \textbf{c}~STFT spectrogram of the DPC-WSINDy NES relative stroke $w(t)$, confirming sustained 1:1 transient resonance capture around $\omega_1=1.0$.}
+  \label{fig:tet}
+\end{figure*}
+
+\subsection{Benchmark III: 3D Smooth Cubic Memristive Chua Chaotic Oscillator}\label{sec:exp_chua}
+
+Finally, we test a 3D flux-controlled smooth cubic memristive Chua circuit \cite{Chua1971memristor,Chua1986double} (Eq.~\eqref{eq:chua}):
+\begin{equation}\label{eq:chua}
+  \dot{x} = \alpha\left(y - (1+m_1)x - m_3 x^3\right), \qquad \dot{y} = x - y + z, \qquad \dot{z} = -\beta y,
+\end{equation}
+with classic double-scroll chaotic parameters $\alpha=10.0$, $\beta=16.0$, $m_1=-1.27$, and $m_3=0.068$ (true largest Lyapunov exponent $\lambda_{\max}=0.2237$ via Benettin's algorithm \cite{Benettin1980lyapunov}). Observations span $t\in[0,60]$ at $\Delta t=0.015$ ($N=4000$) over a 20-term total-degree-3 polynomial dictionary. Both \texttt{mWSINDy-Debiased} and \texttt{DPC-WSINDy} apply blind debiased channel standardization~\eqref{eq:std}, and DPC-WSINDy additionally enforces passivity upper bounds on diagonal cubic/linear dissipation terms.
+
+\begin{table*}[t]
+\centering
+\caption{Benchmark~III (3D smooth cubic memristive Chua chaos, $N_{\mathrm{MC}}=50$ trials, 64-IC GPU RBR over $t\in[0,100]$). Values report mean $E_\xi$ (\%), mean $F_1$, and RBR (\%). Total RTX~3050 RBR kernel time: $15.89\text{ s}$.}\label{tab:b3}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+Noise $\eta$ & Metric & SINDy & WSINDy & mWSINDy-Deb. & \textbf{DPC-WSINDy} \\
+\midrule
+\multirow{2}{*}{0\%}  & $E_\xi$ ($F_1$) & 0.00 (1.00) & 0.00 (1.00) & 0.00 (1.00) & \textbf{0.00 (1.00)} \\
+                      & RBR             & 100.0       & 100.0       & 100.0       & \textbf{100.0} \\
+\midrule
+\multirow{2}{*}{5\%}  & $E_\xi$ ($F_1$) & 17.40 (0.71) & 21.61 (0.62) & 0.49 (0.99) & \textbf{0.49 (0.99)} \\
+                      & RBR             & 89.8         & 83.8         & 100.0       & \textbf{100.0} \\
+\midrule
+\multirow{2}{*}{10\%} & $E_\xi$ ($F_1$) & 63.51 (0.50) & 66.66 (0.47) & 2.12 (0.88) & \textbf{1.93 (0.88)} \\
+                      & RBR             & 44.1         & 68.3         & 95.3        & \textbf{96.2} \\
+\midrule
+\multirow{2}{*}{20\%} & $E_\xi$ ($F_1$) & 48.44 (0.44) & 105.42 (0.37) & 10.54 (0.66) & \textbf{9.38 (0.68)} \\
+                      & RBR             & 57.8         & 41.0          & 85.0         & \textbf{85.9} \\
+\midrule
+\multirow{2}{*}{30\%} & $E_\xi$ ($F_1$) & 56.83 (0.41) & 123.93 (0.32) & 13.53 (0.62) & \textbf{12.90 (0.66)} \\
+                      & RBR             & 43.4         & 41.6          & 63.7         & \textbf{76.0} \\
+\midrule
+\multirow{2}{*}{40\%} & $E_\xi$ ($F_1$) & 67.79 (0.39) & 138.27 (0.30) & 16.70 (0.57) & \textbf{15.17 (0.62)} \\
+                      & RBR             & 33.7         & 40.3          & 49.1         & \textbf{53.9} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+As summarized in Table~\ref{tab:b3}, blind debiased standardization combined with Hermite polynomials produces an order-of-magnitude breakthrough: at $\eta=5\%$, error drops from $21.61\%$ (WSINDy) to \textbf{0.49\%} ($44\times$ reduction); at $\eta=10\%$, from $66.66\%$ to \textbf{1.93\%} ($34.5\times$ reduction); and even at extreme $\eta=40\%$ noise, from $138.27\%$ to \textbf{15.17\%} ($9.1\times$ reduction). Simultaneously, passivity constraints deliver consistent gains in global RBR at high noise, lifting $\eta=30\%$ boundedness from $63.7\%$ (unconstrained ablation) and $41.6\%$ (WSINDy) up to \textbf{76.0\%}.
+
+Figure~\ref{fig:chua} visualizes the dynamical fidelity at $\eta=10\%$ ($20\text{ dB}$ SNR; independent verification run, seed \texttt{202610}, \texttt{src/add\_chua\_rep10.py}), where representative DPC-WSINDy achieves $E_\xi=0.73\%$ (versus $83.99\%$ for SINDy and $162.36\%$ blow-up for WSINDy). Both lobes of the double-scroll strange attractor overlap the ground truth tightly (Fig.~\ref{fig:chua}a), the Benettin LLE converges to $\hat{\lambda}_{\max}=0.210$ (within $6\%$ of the true $0.224$, whereas unconstrained \texttt{mWSINDy-Debiased} drifts to $0.044$ and WSINDy diverges, Fig.~\ref{fig:chua}b), and the 600-slice RTX~3050 bifurcation diagram ($52{,}000$ RK4 steps per slice, computed in $2.16\text{ s}$ for DPC-WSINDy; paired benchmark bifurcation total $4.84\text{ s}$) faithfully reproduces the single-scroll to double-scroll transition near $\alpha\approx 9.2$--$9.3$ (Fig.~\ref{fig:chua}c--d). Note that at $\eta=20\%$ representative trial~0 (seed \texttt{2026}), despite low mean parameter error ($9.38\%$), fine bifurcation sensitivity shifts the autonomous DPC-WSINDy attractor into a nearby periodic window ($\lambda_{\max}=-0.008$, vs.\ SINDy $0.212$), highlighting the inherent challenge of predicting exact chaos boundaries under extreme noise. A full $100\times 100$ ($10{,}000$-point) two-parameter $(\alpha,\beta)$ Lyapunov stability atlas comparing the true and $\eta=10\%$ DPC-WSINDy models is provided in Supplementary Material Fig.~S1 ($93.09\%$ chaotic-regime classification accuracy, $0.8768$ Jaccard IoU, $0.0526$ MAE, $100.00\%$ boundedness). Crucially, eliminating single-trial selection bias, an RTX~3050 batch ensemble of all $600$ identified models (fresh seed \texttt{2026}; Section~S6, Fig.~S4a--b) confirms that at $\eta=10\%$ DPC-WSINDy retains $100.0\%$ boundedness and $98.0\%$ ($49/50$) chaotic survival ($\hat{\lambda}_1>0.05$, median $0.2164$, MAE $0.0409$, vs.\ $48.0\%$ for WSINDy), and at $\eta=20\%$ retains $100.0\%$ boundedness and $86.0\%$ ($43/50$) chaotic survival (vs.\ $26.0\%$ for SINDy and $18.0\%$ for WSINDy), while recovering the double-scroll onset threshold $\alpha_c^*=9.2727$ in $50/50$ trials at $\eta=10\%$ (median $|\hat{\alpha}_c-\alpha_c^*|=0.1515$ vs.\ $0.6970$ for WSINDy, $4.6\times$ tighter).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig5_memristive_chaos}
+  \caption{Benchmark~III: Reconstruction of the 3D smooth cubic memristive Chua oscillator at $\eta=10\%$ ($20\text{ dB}$ SNR, seed \texttt{202610}; representative DPC-WSINDy $E_\xi=0.73\%$, standard WSINDy diverges at $162.36\%$). \textbf{a}~Double-scroll strange attractor $(x,z)$ projection. \textbf{b}~Benettin largest Lyapunov exponent convergence ($\hat{\lambda}_{\max}=0.210$ vs.\ true $0.224$). \textbf{c}~True 600-slice bifurcation diagram computed on RTX~3050 CUDA. \textbf{d}~DPC-WSINDy 600-slice bifurcation diagram ($2.16\text{ s}$), accurately reproducing the transition from single-scroll to double-scroll chaos.}
+  \label{fig:chua}
+\end{figure*}
+
+\subsection{Component Ablation and Global Stability Summary}\label{sec:exp_ablation}
+
+Figure~\ref{fig:ablation} consolidates the 64-IC GPU rollout boundedness rates and $\eta=30\%$ component ablation across Benchmarks~I and~III. Two distinct takeaways emerge:
+\begin{enumerate}
+  \item \emph{Hermite debiasing plus multi-scale/standardized conditioning} accounts for the largest drop in parameter error at $\eta=30\%$, reducing Duffing--VdP error from $62.3\%$ to $17.0\%$ and Chua error from $123.9\%$ to $13.5\%$ (Fig.~\ref{fig:ablation}c). Full factorial ablations (Supplementary Material Section~S4, Fig.~S2a--b) clarify each factor's distinct role: on displacement-only Benchmark~I ($\eta=40\%$), multi-scale integration alone ($94.1\%\to 59.6\%$) and Hermite debiasing alone ($94.1\%\to 62.4\%$) act synergistically ($26.0\%$ combined, $14.85\%$ with strict global PC-STQP), whereas on multi-scale Chua, blind channel standardization plus multi-scale integration drives $96.3\%$--$99.95\%$ of the raw error drop while passivity bounds slash error variance (SD $13.20\%\to 4.68\%$ at $\eta=40\%$) and boost $F_1$ by $+0.04$--$0.08$.
+  \item \emph{Passivity constraints (PC-STQP)} supply the final crucial margin of both accuracy and global stability: reducing Duffing--VdP error further to $12.3\%$ with $100.0\%$ RBR across all noise levels (Fig.~\ref{fig:ablation}a), and raising Chua RBR at $\eta=30\%$ from $63.7\%$ to $76.0\%$ (Fig.~\ref{fig:ablation}b).
+\end{enumerate}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig6_ablation_and_stability}
+  \caption{GPU-verified global rollout boundedness ($64$ initial conditions $\times$ $50$ trials per noise level) and component ablation. \textbf{a}~Rollout boundedness rate (RBR) for Benchmark~I (Duffing--VdP). \textbf{b}~RBR for Benchmark~III (memristive Chua chaos). \textbf{c}~Stepwise ablation of mean relative parameter error $E_\xi$ at heavy noise ($\eta=30\%$) across both systems.}
+  \label{fig:ablation}
+\end{figure*}
+
+\subsection{Robustness to Colored, Non-Gaussian, and Impulsive Noise, and Hyperparameter Sensitivity}\label{sec:robustness}
+
+To evaluate departures from the baseline i.i.d.\ Gaussian assumption and sensitivity to algorithmic hyperparameters, we conduct three controlled Monte Carlo stress tests (Fig.~\ref{fig:robustness}; complete hyperparameter sensitivity tables in Supplementary Material Section~S2, Tables~S3--S4, and experimental sensor/non-smooth clearance tests in Section~S5, Fig.~S3c--d).
+
+\paragraph{Colored AR(1) noise.}
+On Benchmark~I ($\eta=25\%$, $N_{\mathrm{MC}}=30$), stationary AR(1) disturbances $\nu_k = \rho \nu_{k-1} + \sqrt{1-\rho^2}\,\epsilon_k$ are scaled to $\sigma = 0.25\,\mathrm{std}(x)$ for $\rho \in \{0.0, 0.2, 0.4, 0.6\}$. Because $\operatorname{Var}(d_{2,k}) = 2\sigma^2(1-\rho)(3-\rho)$, naive MAD underestimates $\sigma$ as $\rho$ rises (dropping from $0.2633$ at $\rho=0$ to $0.1499$ at $\rho=0.6$ vs.\ $\sigma=0.2642$). Inverting Proposition~\ref{prop:ar1_acf} with $r_1 = \operatorname{clip}(\widehat{\operatorname{corr}}(d_{2,k}, d_{2,k+1}), -2/3, -0.505)$ yields accurate blind recovery ($\hat{\rho} = 0.010, 0.202, 0.405, 0.619$; $\hat{\sigma}_{\mathrm{AR1}} = 0.2652, 0.2642, 0.2678, 0.2768$), though steeper sensitivity near $r_1 \to -1/2$ raises dispersion fivefold at $\rho=0.6$ ($\mathrm{SD}=0.0324$ vs.\ $0.0065$; $53.3\%$ of draws at $\rho=0$ clip at $-2/3$). Both DPC-WSINDy variants outperform WSINDy across all $\rho$ ($9.17\%$--$23.53\%$ for standard MAD and $9.22\%$--$25.78\%$ for AR(1)-MAD, vs.\ $52.01\%$--$86.53\%$ for WSINDy; Fig.~\ref{fig:robustness}a). Slightly lower mean $E_\xi$ for standard MAD at $\rho=0.4$--$0.6$ ($15.29\%$ vs.\ $16.46\%$ and $23.53\%$ vs.\ $25.78\%$) reflects a finite-sample bias--variance trade-off when amplifying $\hat{\sigma}$ inside higher-order Hermite terms under correlated residuals.
+
+\paragraph{Non-Gaussian and impulsive noise.}
+Across five symmetric or contaminated noise models on Benchmark~I ($\eta=25\%$, $N_{\mathrm{MC}}=30$), standard Hermite DPC-WSINDy preserves exact unbiasedness through cubic order (Theorem~\ref{thm:appell}) and reduces $E_\xi$ from $46.16\%$--$71.60\%$ (WSINDy) to $9.56\%$--$15.83\%$ (Fig.~\ref{fig:robustness}b). Adding a 5-point Hampel despiking guard ($|y_k - \operatorname{med}_5(y)_k| > 4.5\,\hat{\sigma}_{\mathrm{MAD}}$) together with blind fourth-cumulant Appell corrections~\eqref{eq:appell_45} ($\hat{\kappa}_4 = \operatorname{clip}[(\hat{m}_4 - 3\hat{m}_2^2)/18, -1.5\hat{\sigma}^4, 12\hat{\sigma}^4]$ from despiked second differences) leaves Gaussian ($9.63\%$ vs.\ $9.56\%$) and Uniform ($10.73\%$ vs.\ $10.73\%$) unchanged while improving Laplace ($11.97\%$ vs.\ $13.17\%$, $F_1: 0.90\to 0.92$), heavy-tailed Student-$t(5)$ ($9.95\%$ vs.\ $14.18\%$, $F_1: 0.90\to 0.93$), and Gaussian noise with $2\%$ $\pm 5\sigma$ gross spikes ($13.55\%$ vs.\ $15.83\%$, realized RMS $0.3239$, $0.86\%$ flagged).
+
+\paragraph{Hyperparameter sensitivity.}
+On Benchmark~I ($\eta=30\%$, $N_{\mathrm{MC}}=20$, paired realizations), DPC-WSINDy exhibits a wide, flat plateau across both smoothness $r\in\{4,5,6\}$ ($C^3$--$C^5$) and threshold $\tau\in[0.04,0.12]$: mean $E_\xi$ spans only $11.41\%$--$13.94\%$, while $F_1$ climbs smoothly from $0.88$ to $0.97$ (Fig.~\ref{fig:robustness}d; default $(r,\tau)=(5,0.06)$ yields $12.46\pm 6.63\%$, $F_1=0.92$). On Benchmark~II ($\eta=25\%$, $N_{\mathrm{MC}}=25$), sweeping cross-Gram IV shrinkage $\gamma\in[0,1]$ exposes the topological trade-off (Fig.~\ref{fig:robustness}c): $\gamma=0$ or $0.50$ collapses isola preservation to $0\%$ ($E_\xi=49.03\%$ and $30.57\%$), whereas $\gamma=1.0$ preserves $80.0\%$ ($20/25$) at elevated variance ($E_\xi=42.74\%$, $F_1=0.812$). Shrinkage $\gamma\in[0.85,0.90]$ achieves the optimal operating point ($E_\xi=17.05\%$--$19.40\%$, $F_1=0.862$--$0.864$, $72.0\%$--$76.0\%$ isola preservation). Supplementary Material Section~S5 (Fig.~S3c--d) further demonstrates resilience to simultaneous $20\%$ noisy force-transducer inputs ($<0.4$\,pp error change), $6$--$12$\,bit ADC quantization, and non-smooth piecewise-linear clearance/deadzone stops (where first-order Neumann debiasing lowers force $L_2$ error to $0.45\%\pm 0.26\%$ with $100.0\%$ RBR).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig7_robustness_sensitivity}
+  \caption{Robustness and hyperparameter sensitivity of DPC-WSINDy. \textbf{a}~Benchmark~I parameter error $E_\xi$ under colored AR(1) displacement noise ($\eta=25\%$, $N_{\mathrm{MC}}=30$; shading shows $\pm 1$\,SD). \textbf{b}~Comparison across Gaussian, Uniform, Laplace, Student-$t(5)$, and Gaussian noise with $2\%$ $\pm 5\sigma$ impulsive spikes ($\eta=25\%$, $N_{\mathrm{MC}}=30$; error bars show $\pm 1$\,SD). \textbf{c}~Benchmark~II (2-DOF host--NES, $\eta=25\%$, $N_{\mathrm{MC}}=25$) cross-Gram IV shrinkage $\gamma$ trade-off between detached isola preservation rate and support $F_1$. \textbf{d}~Benchmark~I sensitivity plateau across test-function smoothness $r\in\{4,5,6\}$ and threshold $\tau\in[0.04,0.12]$ ($\eta=30\%$, $N_{\mathrm{MC}}=20$).}
+  \label{fig:robustness}
+\end{figure*}
+
+\subsection{Benchmark IV: Non-Polynomial QZS Isolator and Comparison with Weak E-WSINDy}\label{sec:b4_qzs}
+
+We conclude numerical validation with (i) a head-to-head comparison against weak ensemble-SINDy (E-WSINDy) \cite{Fasel2022ensemble} on Benchmark~I, and (ii) a structurally misspecified, non-polynomial oblique-spring quasi-zero-stiffness (QZS) vibration isolator exhibiting a hardening jump-down bifurcation.
+
+\paragraph{Weak E-WSINDy cannot remove EIV bias.}
+Applying row-bagging ($B=30$ subsamples of $80\%$ without replacement, $\tau=0.06$, median aggregation with $p_{\mathrm{inc}}\ge 0.50$) to the \emph{same} multi-scale $C^4$ raw-monomial weak matrix used by DPC-WSINDy cuts variance dramatically relative to single-scale WSINDy ($62.27\%\to 30.44\%$ at $\eta=30\%$, $103.38\%\to 58.50\%$ at $\eta=40\%$) and matches Hermite debiasing at $\eta=5\%$ ($1.09\%$ vs.\ $1.14\%$). Under heavier noise, however, bagging leaves the systematic $3\sigma^2 x$ EIV bias intact (Fig.~\ref{fig:qzs_esindy}a): the mean recovered linear stiffness drifts monotonically from $-1.000$ to $-1.117$ ($\eta=20\%$), $-1.385$ ($\eta=30\%$), and $-1.745$ ($\eta=40\%$). DPC-WSINDy therefore remains $2.48\times$ more accurate at $\eta=30\%$ ($12.28\%$ vs.\ $30.44\%$) and $2.86\times$ more accurate at $\eta=40\%$ ($20.45\%$ vs.\ $58.50\%$), proving that ensembling complements rather than replaces analytical debiasing.
+
+\paragraph{Non-polynomial QZS isolator under structural model misspecification.}
+Consider a dimensionless oblique-spring QZS isolator observed through displacement only:
+\begin{equation}\label{eq:qzs_ode}
+  \ddot{x} + 2\zeta \dot{x} + x + 2\alpha_h x \left(1 - \frac{1}{\sqrt{\gamma^2 + x^2}}\right) = u(t),
+\end{equation}
+with $\gamma = 0.65$, $\alpha_h = 0.85$, and $2\zeta = 0.08$ ($\zeta = 0.04$). By Proposition~\ref{prop:qzs_taylor}, its Maclaurin expansion yields $k_{1,\mathrm{eff}} = 1 + 2\alpha_h(1 - \gamma^{-1}) = 0.0846$, $k_{3,\mathrm{eff}} = \alpha_h/\gamma^3 = 3.095$, and a \emph{negative} quintic coefficient $k_{5,\mathrm{eff}} = -3\alpha_h/(4\gamma^5) = -5.494$, even though the exact restoring force is globally coercive with positive asymptotic slope $1 + 2\alpha_h = 2.70$. Training uses broadband forcing $u(t) = 0.055(\cos 0.45t + 0.8\cos 0.78t + 0.6\sin 1.15t)$ over $t\in[0,120]$ ($\Delta t=0.02$, $N=6000$, $\max|x|=0.531$) corrupted by $\eta=25\%$ Gaussian noise ($\sigma=0.0651$, $N_{\mathrm{MC}}=50$). All five methods fit a 10-term polynomial surrogate $\{1, x, x^2, x^3, x^4, x^5, \dot{x}, x\dot{x}, x^2\dot{x}, u(t)\}$ ($\tau=0.025$); DPC-WSINDy enforces global coercivity and passivity ($k_3\ge 0.1$, $k_5\ge 0$, $c_0\ge 0.005$, $c_2\ge 0$), rigorously satisfying Theorem~\ref{thm:passivity} and Corollary~\ref{cor:forced_iss}.
+
+\begin{table*}[t]
+\centering
+\caption{Benchmark~IV (non-polynomial oblique-spring QZS isolator, displacement-only $\eta=25\%$ noise, $N_{\mathrm{MC}}=50$ trials). $E_f$ denotes in-distribution restoring-force relative $L_2$ error on $|x|\le 0.45$; RBR evaluates $16{,}000$ RTX~3050 FP64 rollouts ($64$ ICs on $|x_0|,|\dot{x}_0|\le 1.2$, $t\in[0,60]$, $220.8$\,ms total). Transmissibility RMSE and jump-down error use each method's median-$E_f$ representative trial under bidirectional \texttt{DOP853} sweep ($f_0=0.030$, $\Omega\in[0.20,1.50]$, $\Omega_j^{\mathrm{true}}=0.730$).}\label{tab:qzs_summary}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Method & $E_f$ (\%) & Neg.\ $k_5$ & $\bar{k}_5$ & $T_d$ RMSE & $|\hat{\Omega}_j - \Omega_j|$ & RBR (\%) & All-IC (\%) \\
+\midrule
+SINDy (SG+STLSQ)      & $76.11 \pm 12.11$ & 0/50  & $+45.23$ & 5.226 & N/A   & 28.5  & 10 \\
+WSINDy                & $17.06 \pm 7.04$  & 32/50 & $-2.76$  & 2.993 & N/A   & 43.9  & 30 \\
+E-WSINDy ($B=30$)     & $6.03 \pm 1.92$   & 49/50 & $-3.17$  & 2.510 & 0.040 & 42.2  & 2 \\
+mWSINDy-Debiased      & $\mathbf{2.47 \pm 0.90}$ & 49/50 & $-3.07$ & $\mathbf{1.494}$ & $\mathbf{0.020}$ & 40.0 & 2 \\
+\textbf{DPC-WSINDy}   & $3.80 \pm 0.78$   & \textbf{0/50} & $+0.02$ & 1.625 & $\mathbf{0.020}$ & \textbf{100.0} & \textbf{100} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Table~\ref{tab:qzs_summary} and Fig.~\ref{fig:qzs_esindy}b--d expose a fundamental \emph{local-accuracy versus global-stability trade-off} under structural model misspecification. Both E-WSINDy ($E_f=6.03\%$) and unconstrained \texttt{mWSINDy-Debiased} ($E_f=2.47\%$) fit the local Taylor curve closely by recovering negative quintic coefficients ($\bar{k}_5=-3.17$ and $-3.07$, negative in $49/50$ trials; cf.\ optimal least-squares quintic $E_f=0.18\%$, $k_5=-3.155$). However, those negative $k_5$ terms create artificial turnover wells outside the training envelope (Fig.~\ref{fig:qzs_esindy}b), collapsing large-shock RBR to $40.0\%$--$43.9\%$ (only $1/50$ trials bounded on all 64 ICs for both E-WSINDy and \texttt{mWSINDy-Debiased}). By enforcing $k_5\ge 0$, DPC-WSINDy trades only $1.33$ percentage points of in-distribution force error ($E_f=3.80\%\pm 0.78\%$, near the optimal cubic fit $2.15\%$) to eliminate negative $k_5$ entirely ($0/50$) and achieve \textbf{100.0\% large-shock RBR across all 50 trials}. In bidirectional harmonic sweeps ($f_0=0.030$; true isolation $T_d=X_{\mathrm{ss}}/f_0<1$ for $\Omega\ge 1.04$, reaching $T_d(1.50)=0.461$), the median-trial DPC-WSINDy surrogate captures both the hardening overhang and jump-down bifurcation ($\hat{\Omega}_j=0.750$ vs.\ $\Omega_j^{\mathrm{true}}=0.730$, zero blow-up frequencies; Fig.~\ref{fig:qzs_esindy}c), whereas SINDy and WSINDy suffer $11/132$ and $2/132$ divergent frequencies, respectively. Moreover, GPU $220\times 220$ bistable jump basins inside the overhang ($\Omega=0.66$, $f_0=0.030$; Supplementary Material Section~S6, Fig.~S4c--e) confirm that median-trial DPC-WSINDy reproduces the upper-branch area ($59.87\%$ vs.\ exact $59.99\%$) with $0.00\%$ blow-up and $83.38\%$ three-class accuracy, whereas unconstrained \texttt{mWSINDy-Debiased} ($k_5=-3.969$) blows up across $38.61\%$ of the initial-condition plane ($54.11\%$ accuracy).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig8_qzs_and_esindy}
+  \caption{Weak E-WSINDy comparison and Benchmark~IV (non-polynomial QZS vibration isolator). \textbf{a}~Benchmark~I relative parameter error $E_\xi$ ($\eta\in[0\%,40\%]$, $N_{\mathrm{MC}}=50$) comparing single-scale WSINDy, multi-scale raw E-WSINDy ($B=30$), mWSINDy-Debiased, and DPC-WSINDy; bagging reduces variance but cannot remove $3\sigma^2 x$ EIV bias. \textbf{b}~Exact QZS restoring force versus median-$E_f$ polynomial surrogates ($\eta=25\%$) on $[-0.65,0.65]$; shading marks training range $|x|\le 0.45$, illustrating $k_5<0$ turnover versus coercive DPC-WSINDy. \textbf{c}~Bidirectional harmonic frequency sweep ($f_0=0.030$, median trials) capturing the jump-down bifurcation ($\Omega_j\approx 0.73$) and isolation band ($T_d<1$ for $\Omega\ge 1.04$). \textbf{d}~50-trial summary of in-distribution restoring-force $L_2$ error (left axis) versus GPU 64-IC large-shock RBR over $|x_0|,|\dot{x}_0|\le 1.2$ (right axis).}
+  \label{fig:qzs_esindy}
+\end{figure*}
+
+% ===========================================================================
+\section{Discussion}\label{sec:discussion}
+
+\paragraph{Bias--variance trade-off of cross-Gram IV.}
+Our experiments clarify precisely when the interleaved odd--even cross-Gram operator~\eqref{eq:crossgram} should be activated. For strongly collinear low-degree weak-form pairs like $(\mathbf{\Phi}\mathbf{w},\mathbf{\Phi}\mathbf{w}^3)$ in Benchmark~II ($\mathrm{corr}=0.975$), standard Hermite normal equations still suffer quadratic attenuation shrinkage, making cross-Gram IV indispensable for preserving detached isola topology ($62\%$ vs.\ $6\%$ for the unconstrained ablation, and $90.71\%$ basin accuracy). Conversely, when the dictionary includes high-degree $x^5$ damping/stiffness terms under 30\%--40\% noise (Benchmark~I), or when fast chaotic dynamics are sensitive to half-step subgrid shifts (Benchmark~III), the variance amplification of $\mathbf{G}_{\mathrm{e}}^\top\mathbf{G}_{\mathrm{o}}$ outweighs attenuation savings. A practical diagnostic criterion is straightforward: monitor the condition number and maximum pairwise correlation of the column-normalized Gram matrix, and activate Eq.~\eqref{eq:crossgram} when pairwise cubic--linear correlation exceeds $0.95$ and $\Delta t \le T_0/100$.
+
+\paragraph{Noise distribution and non-Gaussian extensions.}
+Theorems~\ref{thm:hermite} and~\ref{thm:appell} clarify why DPC-WSINDy remains robust far beyond idealized Gaussian noise: Hermite polynomials up to cubic order are already identically unbiased for \emph{all} zero-mean symmetric finite-variance noise laws, while blind fourth-cumulant Appell corrections (and Hampel despiking) protect quartic/quintic terms and heavy-tailed/impulsive recordings (Fig.~\ref{fig:robustness}b). For colored AR(1) disturbances, Proposition~\ref{prop:ar1_acf} supplies an exact blind lag-1 ACF calibration, though at strong correlation ($\rho\ge 0.4$) sublattice spacing by the autocorrelation lag balances bias and estimator dispersion (Fig.~\ref{fig:robustness}a).
+
+\paragraph{Computational throughput, scaling, and 2D stability certification.}
+Caching multi-scale test-function matrices makes single-trial DPC-WSINDy CPU identification extremely fast: $4.0$--$42.8\,$ms across signal lengths $N\in\{1000,3000,6000,12000\}$ (cold-start: $7.2$--$324.4\,$ms; Supplementary Material Fig.~S1d). Pairing identification with FP64 CUDA~12.4 verification on an entry-level RTX~3050 GPU ($8\,$GB VRAM) yields $4.2\times$--$10.6\times$ speedups over vectorized NumPy CPU integration ($8.7\times$ at $N_{\mathrm{traj}}=48{,}400$: $2.04\,$s vs.\ $17.69\,$s; Supplementary Material Table~S5 and Fig.~S1c), turning $48{,}400$-trajectory detached-isola basins ($\sim 11\,$s), $600$-slice bifurcation trees ($2.16\,$s), and $10{,}000$-point 2D $(\alpha,\beta)$ Lyapunov stability atlases ($3.31$--$3.41\,$s; $93.09\%$ chaotic-region accuracy, $0.8768$ IoU; Fig.~S1a--b) into routine post-identification diagnostics.
+
+\paragraph{Limitations and experimental pathway.}
+Three honest limitations bound the current study and guide ongoing work. First, all four benchmarks are \emph{in-silico} synthetic tests with uniform sampling (note that when clean LDV velocity channels are available, first-order weak regression avoids the extra integration by parts, whereas the Li\'enard form targets displacement-only sensors such as vision/DIC); although Supplementary Material Section~S5 (Fig.~S3c--d) demonstrates resilience to noisy force transducers, ADC quantization, and piecewise-linear clearance stops, physical shaker-table tests featuring Coulomb friction, hysteresis, quasi-periodic tori, grazing bifurcations, and internal 1:2/1:3 resonances remain priority experimental validation. Second, while Benchmark~IV (Eq.~\eqref{eq:qzs_ode}) establishes robustness under non-polynomial model misspecification, rational/piecewise basis extensions will be needed when local negative quintic curvature must be preserved alongside global coercivity (Proposition~\ref{prop:qzs_taylor}). Third, complementing our matched-threshold, full-factorial, and 50-trial chaotic LLE/$\alpha_c$ validations (Supplementary Material Sections~S4--S6, Figs.~S2--S4), extending ringdown-informed damping bounds and automated smoothness/threshold selection to multi-DOF experimental rigs is a promising avenue.
+
+% ===========================================================================
+\section{Conclusions}\label{sec:conclusions}
+
+We have introduced DPC-WSINDy, a unified weak-form sparse identification framework designed to preserve global nonlinear dynamics under low-SNR measurement noise. Combining a displacement-only Li\'enard antiderivative weak form, blind MAD (and AR(1)-calibrated) noise estimation, exact Hermite and Appell cumulant-corrected EIV debiasing (proved to dominate raw monomials uniformly in MSE even at $M=1$ and remain distribution-free exact through cubic order for symmetric noise), variance-additive relative-displacement and collinear cross-Gram IV extensions, blind debiased channel standardization, and passivity-constrained STQP eliminates both persistent EIV bias and high-amplitude rollout instability. Verified symbolically via \texttt{SymPy} and numerically across four benchmarks with RTX~3050 FP64 CUDA diagnostics, DPC-WSINDy achieves:
+\begin{enumerate}
+  \item $5.1\times$ lower parameter error than standard WSINDy and $2.5$--$2.9\times$ lower error than multi-scale raw E-WSINDy at 30\%--40\% displacement-only noise on a bistable Duffing--Van der Pol oscillator ($100.00\%$ RBR across $3{,}200$ rollouts);
+  \item recovery of a fragile 2-DOF host--NES detached resonance curve (isola) and its $220\times 220$ global basin of attraction with $90.71\%$ accuracy at 25\% displacement noise (vs.\ $0.0\%$ blow-up for raw WSINDy), alongside accurate impulsive TET efficiency and 1:1 resonance capture;
+  \item $9$--$44\times$ error reduction over standard WSINDy on a 3D smooth cubic memristive Chua circuit across 5\%--40\% noise, reproducing double-scroll chaos ($\hat{\lambda}_{\max}=0.210$ vs.\ $0.224$), 600-slice bifurcations, and a $10{,}000$-point 2D $(\alpha,\beta)$ Lyapunov atlas ($93.09\%$ chaotic-regime accuracy, $0.8768$ IoU);
+  \item $100.0\%$ large-shock rollout boundedness across all 50 trials (vs.\ $40.0\%$--$43.9\%$ for unconstrained WSINDy/E-WSINDy/debiased surrogates) on a non-polynomial oblique-spring QZS isolator while capturing its hardening jump-down bifurcation within $|\Delta\Omega_j|=0.020$.
+\end{enumerate}
+
+% ===========================================================================
+\appendix
+\section{Mathematical Proofs}\label{app:proofs}
+
+\begin{proof}[Proof of Proposition~\ref{prop:lienard}]
+For the acceleration term, two integrations by parts over $[t_\ell-L_\ell,t_\ell+L_\ell]$ yield
+\[
+  \int \phi_\ell \ddot{x}\,dt = \Big[\phi_\ell \dot{x} - \dot{\phi}_\ell x\Big]_{t_\ell-L_\ell}^{t_\ell+L_\ell} + \int \ddot{\phi}_\ell x\,dt = \int \ddot{\phi}_\ell x\,dt,
+\]
+since $\phi_\ell = \dot{\phi}_\ell = 0$ at both endpoints. For each state-dependent damping monomial $x^p\dot{x} = \frac{1}{p+1}\frac{d}{dt}(x^{p+1})$ ($p\ge 0$), one integration by parts yields
+\[
+  \int \phi_\ell x^p \dot{x}\,dt = \left[\frac{\phi_\ell x^{p+1}}{p+1}\right]_{t_\ell-L_\ell}^{t_\ell+L_\ell} - \frac{1}{p+1}\int \dot{\phi}_\ell x^{p+1}\,dt = -\frac{1}{p+1}\int \dot{\phi}_\ell x^{p+1}\,dt.
+\]
+Substituting both identities into the weak projection of Eq.~\eqref{eq:lienard} produces Eq.~\eqref{eq:lienard_weak}.
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{thm:hermite}]
+The exponential generating function of the probabilists' Hermite polynomials $\mathrm{He}_n(z)$ is $\sum_{n=0}^\infty \mathrm{He}_n(z)\frac{s^n}{n!} = \exp\!\left(zs - \frac{s^2}{2}\right)$. Setting $z = (x+\nu)/\sigma$ and replacing $s$ by $\sigma s$ gives the generating function of $\mathcal{H}_n(x+\nu;\sigma)=\sigma^n \mathrm{He}_n((x+\nu)/\sigma)$:
+\[
+  \sum_{n=0}^\infty \mathcal{H}_n(x+\nu;\sigma)\frac{s^n}{n!} = \exp\!\left((x+\nu)s - \frac{\sigma^2 s^2}{2}\right).
+\]
+Taking expectation with respect to $\nu \sim \mathcal{N}(0,\sigma^2)$ and applying the Gaussian moment-generating function $\mathbb{E}[\exp(\nu s)] = \exp(\sigma^2 s^2/2)$ cancels the quadratic exponent identically, giving $\sum_{n=0}^\infty \mathbb{E}[\mathcal{H}_n(x+\nu;\sigma)]s^n/n! = e^{xs}$. Matching coefficients establishes Eq.~\eqref{eq:hermite_unbiased} for all $n\ge 0$. For independent channels $\nu_1,\dots,\nu_d$, the expectation factorizes across coordinates.
+\end{proof}
+
+\begin{proof}[Proof of Proposition~\ref{prop:rel}]
+Since $\nu_1\sim\mathcal{N}(0,\sigma_1^2)$ and $\nu_2\sim\mathcal{N}(0,\sigma_2^2)$ are independent, $\nu_w=\nu_1-\nu_2$ has moment-generating function $M_{\nu_w}(s)=M_{\nu_1}(s)M_{\nu_2}(-s)=\exp((\sigma_1^2+\sigma_2^2)s^2/2)$, so $\nu_w\sim\mathcal{N}(0,\sigma_1^2+\sigma_2^2)$. Applying Theorem~\ref{thm:hermite} with $\sigma=\sigma_w=\sqrt{\sigma_1^2+\sigma_2^2}$ directly gives Eq.~\eqref{eq:rel_unbiased}.
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{thm:appell}]
+Taking expectation of $\sum_{n=0}^{\infty}A_n(x+\nu)s^n/n! = \exp((x+\nu)s - K_\nu(s))$ yields $e^{xs}\mathbb{E}[e^{\nu s}]e^{-K_\nu(s)}=e^{xs}$. For zero-mean symmetric noise, odd cumulants vanish, so $K_\nu(s)=\frac{\sigma^2}{2!}s^2 + \frac{\kappa_4}{4!}s^4 + O(s^6)$. Expanding $\exp(\tilde{x}s - \sigma^2 s^2/2)(1 - \frac{\kappa_4}{24}s^4 + O(s^6))$ and matching powers of $s^n/n!$ gives $A_n = \mathcal{H}_n$ for $n\le 3$, $A_4 = \mathcal{H}_4 - \kappa_4$, and $A_5 = \mathcal{H}_5 - 5\kappa_4\tilde{x}$. All moment identities (including $n=6$) are verified in \texttt{src/verify\_extended\_theory.py}.
+\end{proof}
+
+\begin{proof}[Proof of Propositions~\ref{prop:ar1_acf} and~\ref{prop:mse_crossover}]
+For Proposition~\ref{prop:ar1_acf}, evaluating $\mathbf{v}_0^\top\boldsymbol{\Sigma}_4\mathbf{v}_0$ and $\mathbf{v}_0^\top\boldsymbol{\Sigma}_4\mathbf{v}_1$ with $\mathbf{v}_0=(1,-2,1,0)^\top$, $\mathbf{v}_1=(0,1,-2,1)^\top$, and Toeplitz covariance $(\boldsymbol{\Sigma}_4)_{ij}=\sigma^2\rho^{|i-j|}$ gives $\mathrm{Var}(d_{2,k})=2\sigma^2(1-\rho)(3-\rho)$, $\mathrm{Cov}(d_{2,k},d_{2,k+1})=-\sigma^2(1-\rho)(4-3\rho+\rho^2)$, and Eq.~\eqref{eq:ar1_inv}. Expanding $\mu_4(d_{2,k})-3\mu_2(d_{2,k})^2$ for i.i.d.\ noise cancels all $\sigma^4$ cross-terms, leaving $(1^4+(-2)^4+1^4)\kappa_4(\nu)=18\kappa_4(\nu)$. For Proposition~\ref{prop:mse_crossover}, Gaussian orthogonality $\mathbb{E}[\mathcal{H}_j(\nu;\sigma)\mathcal{H}_k(\nu;\sigma)]=k!\sigma^{2k}\delta_{jk}$ applied to $\mathcal{H}_n(x+\nu;\sigma)=\sum_{k=0}^n\binom{n}{k}x^{n-k}\mathcal{H}_k(\nu;\sigma)$ yields the exact variance formula; closed-form rational expressions for $M^*(n,r)$ ($n=2,\dots,5$) are symbolically verified in \texttt{src/verify\_extended\_theory.py} and tabulated in Supplementary Material Table~S1.
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{thm:passivity} and Corollary~\ref{cor:forced_iss}]
+For Theorem~\ref{thm:passivity}, $k_Q>0$ (odd $Q$) and $xk(x)\ge \kappa_{\min}x^2>0$ ($|x|\ge R_0$) ensure $U(x)=\int_0^x k(s)\,ds\to+\infty$ as $|x|\to\infty$, so $V(x,\dot{x})=\frac{1}{2}\dot{x}^2+U(x)$ is radially unbounded. Along solutions, $\dot{V}=-c(x)\dot{x}^2\le -c_{\min}\dot{x}^2\le 0$ on $|x|\ge R_0$, yielding ultimate boundedness via LaSalle's invariance principle. For Corollary~\ref{cor:forced_iss}, $V_\delta(x,v)=\frac{1}{4}v^2+(\frac{1}{2}v+\delta x)^2+U(x)-\delta^2 x^2$ is radially unbounded under $\delta<\delta_{\mathrm{coerc}}$. Applying the three Young's inequalities $-\delta c(x)xv \le \frac{1}{4}c(x)v^2 + \delta^2 c(x)x^2$, $vu \le \frac{1}{4}c_{\min}v^2 + U_{\max}^2/c_{\min}$, and $\delta xu \le \frac{1}{4}\delta\kappa_{\min}x^2 + \delta U_{\max}^2/\kappa_{\min}$ on $|x|\ge R_0$ gives
+\[
+  \dot{V}_\delta \le -\left(\tfrac{1}{2}c_{\min}-\delta\right)v^2 - \delta\left(xk(x)-\delta c(x)x^2-\tfrac{1}{4}\kappa_{\min}x^2\right) + \left(\frac{1}{c_{\min}}+\frac{\delta}{\kappa_{\min}}\right)U_{\max}^2.
+\]
+Under $Q\ge P+1$ and $\delta < k_Q/(4c_P)$ (for $Q=P+1$), $\delta c(x)x^2 \le \frac{1}{4}xk(x)$ holds for all $|x|\ge R_1\ge R_0$, yielding Eq.~\eqref{eq:iss_bound}.
+\end{proof}
+
+\begin{proposition}[Oblique-Spring QZS Expansion and Quintic Destabilization]\label{prop:qzs_taylor}
+For $f_{\mathrm{QZS}}(x) = x + 2\alpha_h x(1 - (\gamma^2+x^2)^{-1/2})$ ($\alpha_h>0$, $\gamma\in(0,1)$), $f_{\mathrm{QZS}}$ is odd and globally coercive with $\lim_{|x|\to\infty}f_{\mathrm{QZS}}(x)/x = 1+2\alpha_h > 0$, while its Maclaurin series yields $k_{1,\mathrm{eff}} = 1+2\alpha_h(1-\gamma^{-1})$, $k_{3,\mathrm{eff}} = \alpha_h/\gamma^3 > 0$, and $k_{5,\mathrm{eff}} = -3\alpha_h/(4\gamma^5) < 0$. Hence any truncated quintic Taylor surrogate violates coercivity ($\lim_{x\to+\infty}f_5(x)=-\infty$); for $\gamma=0.65,\alpha_h=0.85$, $f_5$ peaks at $|x_{\mathrm{peak}}|=0.589$ and turns repelling beyond $|x_{\mathrm{zero}}|=0.768$.
+\end{proposition}
+
+\begin{proof}
+Because $(\gamma^2+x^2)^{-1/2}$ is even and decays to $0$ as $|x|\to\infty$, $f_{\mathrm{QZS}}$ is odd and $f_{\mathrm{QZS}}(x)/x = 1+2\alpha_h(1-(\gamma^2+x^2)^{-1/2}) \to 1+2\alpha_h > 0$. Expanding $(1+x^2/\gamma^2)^{-1/2} = 1 - \frac{x^2}{2\gamma^2} + \frac{3x^4}{8\gamma^4} + O(x^6)$ for $|x|<\gamma$ yields $f_{\mathrm{QZS}}(x) = [1+2\alpha_h(1-\gamma^{-1})]x + \frac{\alpha_h}{\gamma^3}x^3 - \frac{3\alpha_h}{4\gamma^5}x^5 + O(x^7)$. Solving $f_5'(x)=0$ and $f_5(x)=0$ for $\gamma=0.65$, $\alpha_h=0.85$ gives $|x_{\mathrm{peak}}|=0.589$ and $|x_{\mathrm{zero}}|=0.768$.
+\end{proof}
+
+% ===========================================================================
+\begin{backmatter}
+
+\bmhead{Acknowledgements}
+The authors thank the open-source scientific computing community behind NumPy, SciPy, SymPy, and Matplotlib for enabling fully reproducible symbolic and numerical verification.
+
+\section*{Declarations}
+
+\begin{itemize}
+  \item \textbf{Funding:} No funds, grants, or other support were received during the preparation of this manuscript.
+  \item \textbf{Competing interests:} The authors have no relevant financial or non-financial interests to disclose.
+  \item \textbf{Ethics approval and consent to participate:} Not applicable.
+  \item \textbf{Consent for publication:} Not applicable.
+  \item \textbf{Data availability:} All numerical benchmark datasets generated and analyzed during this study are deterministically reproducible via the accompanying Python/CUDA simulation scripts (\texttt{src/run\_benchmarks.py}, \texttt{src/run\_robustness\_study.py}, \texttt{src/run\_benchmark4\_qzs\_and\_esindy.py}, \texttt{src/run\_gpu\_scaling.py}, \texttt{src/run\_ablation\_and\_fairness.py}, \texttt{src/run\_experimental\_stress.py}, and \texttt{src/run\_gpu\_round2.py}, seed \texttt{2026}; independent Fig.~5 verification run \texttt{src/add\_chua\_rep10.py}, seed \texttt{202610}) and stored as JSON/NPZ caches in \texttt{results/}.
+  \item \textbf{Materials availability:} Not applicable.
+  \item \textbf{Code availability:} The complete source code---including \texttt{SymPy} symbolic proof scripts (\texttt{verify\_symbolic.py}, \texttt{verify\_extended\_theory.py}), DPC-WSINDy solver (\texttt{dpc\_wsindy.py}), RTX~3050 CUDA~12.4 kernels (\texttt{cuda\_kernels.cu}, \texttt{cuda\_qzs\_and\_scaling.cu}), figure generation pipeline, and automated manuscript auditor---is publicly available at \url{https://github.com/Ruiming-Cao/dpc-wsindy}.
+  \item \textbf{Use of artificial intelligence:} This draft was prepared with substantial assistance from an AI coding agent (Google Antigravity), which assisted with literature search, symbolic derivations, solver and CUDA kernel implementation, numerical experiments, figure generation, and writing. All reported numbers are produced by the supplied programs from the stated equations; no experimental data were used. The draft awaits author verification of the analysis, references, and declarations.
+\end{itemize}
+
+\bibliography{references}
+
+\end{backmatter}
+
+\end{document}

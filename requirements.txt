@@ -1,0 +1,7 @@
+# Verified Python dependencies for DPC-WSINDy (Python 3.12.3, Linux x86_64)
+# Note: CUDA Toolkit 12.4 (nvcc) is optional and required only to recompile
+# the FP64 GPU verification kernels in src/*.cu via `make cuda`.
+numpy==1.26.4
+scipy==1.11.4
+sympy==1.12
+matplotlib==3.6.3
